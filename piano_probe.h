@@ -5,6 +5,7 @@
  * 早期启动时调用静态识别程序，拒绝子进程错误或设备号不符。
  */
 #pragma once
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -16,11 +17,52 @@
 namespace piano {
 enum class Image { Invalid, Cold, Resume };
 
+// 只接受本次内核实际发布的同名映射。设备号由内核分配，不能跨启动保存。
+inline bool MatchesVolume(dev_t dev, const std::string& os) {
+    if (os != "ubuntu" && os != "hyperos") return false;
+    const std::string attr = "/sys/dev/block/" + std::to_string(major(dev)) +
+                             ":" + std::to_string(minor(dev)) + "/dm/name";
+    int fd = open(attr.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char text[128];
+    ssize_t n = read(fd, text, sizeof text);
+    close(fd);
+    return n > 0 && std::string(text, n) == "piano-" + os + "\n";
+}
+
+inline std::string LocateVolume(const std::string& os, const std::string& directory) {
+    DIR* entries = opendir(directory.c_str());
+    if (!entries) return {};
+    std::string result;
+    for (;;) {
+        errno = 0;
+        auto* entry = readdir(entries);
+        if (!entry) {
+            if (errno) result.clear();
+            break;
+        }
+        std::string name(entry->d_name);
+        if (name.rfind("dm-", 0) != 0) continue;
+        std::string path = directory + "/" + name;
+        struct stat info {};
+        if (lstat(path.c_str(), &info) || !S_ISBLK(info.st_mode) ||
+            !MatchesVolume(info.st_rdev, os)) continue;
+        if (!result.empty()) {
+            result.clear();
+            break;
+        }
+        result = path;
+    }
+    closedir(entries);
+    return result;
+}
+
 inline Image Probe(const char* tool, const char* os, const char* outer,
                    const char* inner, const char* path, std::string& number) {
     number.clear();
     struct stat info {};
-    if (stat(path, &info) || !S_ISBLK(info.st_mode)) return Image::Invalid;
+    if (stat(path, &info) || !S_ISBLK(info.st_mode) ||
+        !MatchesVolume(info.st_rdev, os)) return Image::Invalid;
     int out[2];
     if (pipe2(out, O_CLOEXEC)) return Image::Invalid;
     pid_t child = fork();
@@ -50,7 +92,8 @@ inline Image Probe(const char* tool, const char* os, const char* outer,
     if (done != child || !WIFEXITED(status) || WEXITSTATUS(status) || n != 0)
         return Image::Invalid;
     struct stat after {};
-    if (stat(path, &after) || !S_ISBLK(after.st_mode) || after.st_rdev != info.st_rdev)
+    if (stat(path, &after) || !S_ISBLK(after.st_mode) || after.st_rdev != info.st_rdev ||
+        !MatchesVolume(after.st_rdev, os))
         return Image::Invalid;
     const auto dev = std::to_string(major(info.st_rdev)) + ":" +
                      std::to_string(minor(info.st_rdev));

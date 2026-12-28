@@ -6,7 +6,7 @@
 +#include "piano_probe.h"
 
  #include <dirent.h>
-@@ -460,5 +461,44 @@
+@@ -460,5 +461,46 @@
      }
 
 -    MaybeResumeFromHibernation(bootconfig);
@@ -31,8 +31,10 @@
 +            offset != "0\n") {
 +            LOG(FATAL) << "PianoSwitch: invalid early resume configuration";
 +        }
++        const auto mapping = piano::LocateVolume("hyperos", "/dev/block");
++        if (mapping.empty()) LOG(FATAL) << "PianoSwitch: no unique recovery mapping";
 +        auto image = piano::Probe("/piano/resolve", "hyperos", outer.c_str(), inner.c_str(),
-+                                  "/dev/mapper/piano-hyperos", number);
++                                  mapping.c_str(), number);
 +        if (image == piano::Image::Invalid) {
 +            LOG(FATAL) << "PianoSwitch: volume identity check failed";
 +        }

@@ -38,7 +38,7 @@ sudo bash test-reserve.sh
 
 ## 两套恢复卷与早期启动
 
-两套系统各自需要一块启动时能独立访问的加密块设备。Ubuntu使用`/dev/mapper/piano-ubuntu`，HyperOS早期程序需要建立`/dev/mapper/piano-hyperos`，运行时根据本次恢复设备号定位/dev/block下的节点并核对映射名称。每个卷使用独立密钥、LUKS2 UUID、交换区UUID和系统标签。禁止通过另一套系统挂载休眠中的ext4或F2FS，也不能把普通文件的物理区段交给另一系统直接写入。两边即使都看得见同一个文件，也无法保证分配位置、缓存和恢复状态一致。
+两套系统各自需要一块启动时能独立访问的加密块设备。Ubuntu使用`/dev/mapper/piano-ubuntu`。HyperOS早期程序需要创建名为`piano-hyperos`的映射并发布块设备节点。识别程序扫描`/dev/block/dm-*`，根据设备号读取sysfs中的映射名称，找不到唯一匹配时停止。每个卷使用独立密钥、LUKS2 UUID、交换区UUID和系统标签。禁止通过另一套系统挂载休眠中的ext4或F2FS，也不能把普通文件的物理区段交给另一系统直接写入。两边即使都看得见同一个文件，也无法保证分配位置、缓存和恢复状态一致。
 
 Ubuntu使用dracut和systemd。早期解锁必须先创建目标映射，内核参数中的`resume=/dev/mapper/piano-ubuntu`指向该映射。切换前同时检查活动交换区、映射和内核实际恢复设备。Android使用单独的早期启动路径。
 
