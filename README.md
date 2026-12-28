@@ -77,6 +77,24 @@ ext4可能将预分配范围标为unwritten。绕过文件系统写入不能让e
 1. 休眠卷使用独立随机密钥。需要厂商支持的QTEE可信应用和ramdisk客户端，在无需挂载/vendor、/metadata和/data的条件下核验启动身份、卷标识、映射、镜像摘要及单次恢复计数，再解封装并经私有管道交给unlock。尚未确认本机提供此接口。
 2. /data的元数据加密和文件加密使用[硬件封装密钥](https://source.android.com/docs/security/features/encryption/hw-wrapped-keys)。[KeyMint](https://android.googlesource.com/platform/hardware/interfaces/+/refs/heads/main/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl)的`convertStorageKeyToEphemeral`用于生成本次启动有效的存储密钥封装。UFS模块中可见`ufshcd_crypto_enable`调用`blk_crypto_reprogram_all_keys`。还需验证恢复内核如何在首次读写前取得本次有效的封装。若休眠文件本身也经过元数据加密，读取镜像前就需要重建该层。
 
+### 原厂KeyMint与UFS恢复检查
+
+用普通用户运行以下命令。三个输入依次为已解出的vendor根目录、vendor ramdisk的模块目录和vendor_dlkm根目录。仅使用同一系统版本、同一槽位的可信镜像。
+
+```sh
+uv run audit-ice.py vendorfs lib/modules dlkm > report.json
+```
+
+工具用pyelftools分析ELF依赖和模块导入符号，并读取VINTF和安全存储配置。external表示从vendor/lib64及当前入口无法补齐的依赖。报告不模拟Android链接器命名空间，也不覆盖全部动态加载的库。它不会执行镜像中的二进制程序，不能用作启动授权。
+
+本机A槽提供KeyMint V3。libqtikeymint导出convertStorageKeyToEphemeral和earlyBootEnded。KeyMint、qseecomd以及RPMB和文件监听器这四个入口合计涉及30个vendor文件，另需系统链接器、Binder NDK等。原厂gpfspath_oem_config.xml指定/data/vendor/tzstorage/和/mnt/vendor/persist/data/。配置只能说明可访问路径，不能判定某次授权一定访问它们。
+
+首次挂载前应由厂商支持的受信任客户端在ramdisk内完成授权。需在文件系统均未挂载时证明QTEE和RPMB监听器可用、密钥操作不依赖上述文件路径，并由可信端拒绝旧镜像。若HyperOS休眠文件仍经过dm-default-key，还需先取得该层的本次启动封装。不能挂载休眠中的/metadata来读取密钥目录。原厂常规[元数据解锁流程](https://source.android.com/docs/security/features/encryption/metadata)依赖vold和KeyMint。目前未确认独立授权入口。
+
+原厂内核启用UFS BSG和内联加密。449个ramdisk模块与403个vendor_dlkm模块中，仅ufs_qcom.ko直接引用android_rvh_ufs_reprogram_all_keys跟踪点。不能据此排除内核内置回调或固件内部处理。[Android 15的6.6通用UFS驱动](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/drivers/ufs/core/ufshcd-crypto.c)在钩子未接管时调用[通用密钥槽恢复函数](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/block/blk-crypto-profile.c)。后者复用已有密钥对象，编程失败时发出警告，函数没有返回错误码。本机二进制确认存在调用，未验证运行时分支。
+
+恢复内核必须在放行普通读写前确认元数据和所有活动文件加密密钥的封装有效，包括当时未驻留硬件槽的密钥。若启动后封装失效，需要厂商支持的重新授权与更新机制，覆盖内核持有的密钥对象和硬件槽。任一环节未确认时禁止发起恢复。用户空间重启KeyMint无法替代这一步。
+
 ### 不改变分区表时的存储安排
 
 Ubuntu只管理自己的文件。Android侧待验证的方案是在本机userdata内通过[AOSP ImageManager](https://android.googlesource.com/platform/system/core/+/f106650b04706705683f60ca4fc4cbfad0f8fb05/fs_mgr/libfiemap/image_manager.cpp)创建固定镜像，使用独立加密映射。这样两套系统都不需要写入另一套系统的文件系统。当前工具不创建该镜像。
