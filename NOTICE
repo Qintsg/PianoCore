@@ -1,6 +1,8 @@
 Third-party attribution
 
 This file records component sources, imported files, licences and local changes.
+Files carrying a different SPDX identifier and third-party code retain their
+original licenses. See the entries below and LICENSES/ for imported components.
 Per-file notices and the texts in LICENSES/ remain authoritative for licensing.
 Hardware results belong in docs/STATUS.md. Stock-file distribution policy is in
 firmware/README.md; project licences do not grant rights in stock payloads.
@@ -524,6 +526,11 @@ PianoCore platform additions
 The platform/ directory is maintained by Qintsg. Original integration code
 uses the MIT licence in LICENSE, subject to the exceptions below. These
 additions are separate from the distribution packages and release images.
+The Ubuntu port, documentation and release tooling remain attributed to
+yzddmr6 and the upstream contributors, based on
+https://github.com/yzddmr6/xiaomipad-8pro-mainline/tree/8eb77f92db53d23fa167d561a4bda751da9ff304
+The bilingual upstream guides are kept in docs/UBUNTU*.md with local
+navigation and links to the downstream installation and switching notes.
 
 - platform/boot/switch: Qintsg/PianoSwitch, imported with its original Git
   history through 30eec27a11679ce05a0c46a22ae53e742e8a2525. The archived
