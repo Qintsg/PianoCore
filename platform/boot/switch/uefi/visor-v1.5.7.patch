@@ -1,0 +1,56 @@
+diff --git a/src/boot/loader_iface.c b/src/boot/loader_iface.c
+index b2b7b9b..6928b5c 100644
+--- a/src/boot/loader_iface.c
++++ b/src/boot/loader_iface.c
+@@ -6,0 +7 @@
++#include "piano_route.h"
+@@ -222,0 +224,39 @@ void loader_export_entries(boot_entry_t *entries) {
++/* 仅访问本次启动的ESP。请求必须可读、有效、唯一且已确认删除。 */
++static UINTN piano_take_route(boot_entry_t *entries, UINTN count) {
++    if (count != 2) return (UINTN)-1;
++    UINTN linux_idx, android_idx;
++    if (!entry_by_id(entries, L"ubuntu", &linux_idx) ||
++        !entry_by_id(entries, L"hyperos", &android_idx) ||
++        linux_idx == android_idx) return (UINTN)-1;
++
++    EFI_FILE_PROTOCOL *root = efi_boot_volume_root();
++    if (!root) return (UINTN)-1;
++    CHAR16 *path = L"\\EFI\\visor\\next-os.once";
++    EFI_FILE_PROTOCOL *file = NULL;
++    UINTN pick = (UINTN)-1;
++    unsigned char data[9];
++    UINTN size = sizeof(data);
++    EFI_STATUS st = root->Open(root, &file, path,
++                               EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
++    if (st != EFI_SUCCESS || !file) {
++        root->Close(root);
++        return (UINTN)-1;
++    }
++    UINT64 length = efi_file_size(file);
++    if (length < 7 || length > 8 ||
++        file->Read(file, &size, data) != EFI_SUCCESS || size != length) goto out;
++    enum piano_route target = piano_route_id(data, size);
++    if (target == PIANO_NONE) goto out;
++    st = file->Delete(file);
++    file = NULL;
++    if (st != EFI_SUCCESS) goto out;
++    EFI_FILE_PROTOCOL *check = NULL;
++    st = root->Open(root, &check, path, EFI_FILE_MODE_READ, 0);
++    if (st == EFI_SUCCESS && check) check->Close(check);
++    if (st == EFI_NOT_FOUND) pick = target == PIANO_UBUNTU ? linux_idx : android_idx;
++out:
++    if (file) file->Close(file);
++    root->Close(root);
++    return pick;
++}
++
+@@ -226 +265,0 @@ UINTN loader_apply_overrides(config_t *config, boot_entry_t *entries,
+-    (void)entry_count;
+@@ -271,0 +311,2 @@ UINTN loader_apply_overrides(config_t *config, boot_entry_t *entries,
++    /* 标准固件请求优先，同一轮消费ESP上的请求，避免延后生效。 */
++    UINTN piano_pick = piano_take_route(entries, entry_count);
+@@ -285,0 +327,4 @@ UINTN loader_apply_overrides(config_t *config, boot_entry_t *entries,
++    } else if (piano_pick != (UINTN)-1) {
++        pick = piano_pick;
++        if (config) config->autoboot = 1;
++        efi_log(L"loader: consumed piano next-os.once");

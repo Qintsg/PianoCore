@@ -1,0 +1,56 @@
+# PianoSwitch
+
+小米平板8 Pro（piano）的Ubuntu与HyperOS切换工具。目标是切换系统后保留两边打开的应用。
+
+**当前仅供实验。请勿刷入补丁或在日常设备上触发休眠。** 默认模块只做检查。两端的真实休眠恢复和原厂QTEE跨启动授权尚未通过验证。
+
+## 当前能力
+
+| 功能 | 已验证范围 | 尚缺条件 |
+| --- | --- | --- |
+| Visor一次性启动请求 | 在EFI副本上写入、撤销、拒绝覆盖 | 实机引导、失败回退 |
+| 独立加密卷 | 临时ext4和F2FS卷卸载后重建映射并只读解锁 | 独立于休眠文件系统的可信映射与授权 |
+| 读写隔离 | Ubuntu临时块设备的并发读写测试，Android通用内核对象编译 | 原厂驱动、恢复回调和异常断电验证 |
+| 跨启动授权 | 已核对A槽服务、模块、策略和小米公开源码 | 受支持的可信应用接口、一次性授权和密钥更新 |
+
+## 本地构建
+
+在ARM64 Ubuntu上安装make、GCC、G++、libblkid-dev、uuid-dev和libcryptsetup-dev。在仓库根目录运行以下命令编译本地工具、检查脚本语法并测试启动目标识别。这一步无需root权限。
+
+```sh
+make check
+```
+
+准备[Visor源码及构建依赖](docs/usage.md)后生成Android模块。所有产物保存在本地的`private/`目录。
+
+```sh
+make visor VISOR_SRC=/path/to/Visor-BootManager
+make modules
+```
+
+| 文件 | 用途 |
+| --- | --- |
+| `PianoSwitch.zip` | SukiSU Nova主模块，默认执行检查 |
+| `PianoSwitch-Report-1.1.zip` | 采集本机休眠条件，向rescue写入报告 |
+| `PianoSwitch-Space-16GiB-v1.2.zip` | 在Android内预留16GiB，重复导入仅检查。卸载模块会保留文件 |
+
+## 源码和文档
+
+| 目录 | 内容 |
+| --- | --- |
+| [android](android/) | 模块安装脚本、原生工具和首次挂载实验补丁 |
+| [kernel](kernel/) | Android 6.6休眠与设备映射隔离补丁 |
+| [uefi](uefi/) | Visor补丁、启动请求识别和上游许可 |
+| [runtime](runtime/) · [ubuntu](ubuntu/) | 双系统切换脚本、Ubuntu预检和空间预留 |
+| [src](src/) | 加密卷解锁、身份检查和独占访问工具 |
+| [scripts](scripts/) · [tools](tools/) | 构建脚本、固件和服务离线检查工具 |
+| [tests](tests/) | 临时卷、引导协议和内核编译测试 |
+
+- [构建和使用](docs/usage.md)
+- [早期解锁与原厂授权](docs/qtee.md)
+- [内核隔离与等待条件](docs/kernel.md)
+- [本地测试和空间要求](docs/tests.md)
+
+## 许可
+
+项目自有代码采用[MIT许可](LICENSE)。Linux内核补丁遵循GPL-2.0-only。Visor原有代码保留[BSD-2-Clause许可](uefi/Visor-LICENSE.txt)。Android平台补丁涉及的上游代码沿用其原有许可。原厂固件和设备报告不随仓库分发。

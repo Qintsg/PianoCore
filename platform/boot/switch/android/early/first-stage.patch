@@ -1,0 +1,52 @@
+--- a/init/first_stage_init.cpp
++++ b/init/first_stage_init.cpp
+@@ -16,4 +16,5 @@
+
+ #include "first_stage_init.h"
++#include "piano_probe.h"
+
+ #include <dirent.h>
+@@ -460,5 +461,42 @@
+     }
+
+-    MaybeResumeFromHibernation(bootconfig);
++    // PianoSwitch离线检查构建。要求内核禁用休眠，禁止登记恢复设备。
++    int piano_dir = access("/piano", F_OK);
++    if (piano_dir && errno != ENOENT) LOG(FATAL) << "PianoSwitch: cannot check ramdisk";
++    if (piano_dir == 0 && boot_mode == BootMode::NORMAL_MODE) {
++        std::string states, resume;
++        if (!android::base::ReadFileToString("/sys/power/state", &states) ||
++            states.empty() || states.find("disk") != std::string::npos ||
++            !android::base::ReadFileToString("/sys/power/resume", &resume) ||
++            resume != "0:0\n") {
++            LOG(FATAL) << "PianoSwitch: inspection requires disabled hibernation";
++        }
++        for (const char* module : {"qseecom_proxy", "si_core_module", "mem_object", "smcinvoke_dlkm"}) {
++            const std::string path = std::string("/sys/module/") + module;
++            if (access(path.c_str(), F_OK) != 0) {
++                LOG(FATAL) << "PianoSwitch: early driver missing: " << module;
++            }
++        }
++        std::string outer, inner, number, conflict, offset;
++        android::fs_mgr::GetBootconfigFromString(
++                bootconfig, "androidboot.hibernation_resume_device", &conflict);
++        if (!conflict.empty() ||
++            !android::base::ReadFileToString("/piano/luks.uuid", &outer) ||
++            !android::base::ReadFileToString("/piano/swap.uuid", &inner) ||
++            outer.size() != 36 || inner.size() != 36 ||
++            !android::base::ReadFileToString("/sys/power/resume_offset", &offset) ||
++            offset != "0\n") {
++            LOG(FATAL) << "PianoSwitch: invalid early resume configuration";
++        }
++        const auto mapping = piano::LocateVolume("hyperos", "/dev/block");
++        if (mapping.empty()) LOG(FATAL) << "PianoSwitch: no unique recovery mapping";
++        auto image = piano::Probe("/piano/resolve", "hyperos", outer.c_str(), inner.c_str(),
++                                  mapping.c_str(), number);
++        if (!piano::AllowColdInspection(image)) {
++            LOG(FATAL) << "PianoSwitch: no authorization for image restore";
++        }
++    } else if (piano_dir != 0) {
++        MaybeResumeFromHibernation(bootconfig);
++    }
+
+     std::unique_ptr<FirstStageMount> fsm;

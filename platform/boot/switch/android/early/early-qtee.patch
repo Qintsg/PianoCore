@@ -1,0 +1,10 @@
+--- a/lib/modules/modules.load
++++ b/lib/modules/modules.load
+@@ -149,3 +149,7 @@
+ bootinfo.ko
+ debug_ext.ko
+ ipclite.ko
++qseecom_proxy.ko
++si_core_module.ko
++mem_object.ko
++smcinvoke_dlkm.ko
