@@ -4,7 +4,7 @@
 
 ## 检查条件
 
-本机采集使用独立包`private/PianoSwitch-Report-1.0.zip`。仅限rescue位于sda32且挂载到/mnt/rescue的piano平板。Android启动完成后在SukiSU Nova中从本地导入一次，报告写入`/mnt/rescue/Piano-Switch-Report.*`。无需执行按钮或立即重启。检查码2表示休眠条件未满足，采集完整性以报告末行“采集结束”为准。启动计时属性可能缺失，开机后可见的服务不能证明早期解锁成功。
+本机采集使用独立包`private/PianoSwitch-Report-1.1.zip`。仅限rescue位于sda32且挂载到/mnt/rescue的piano平板。Android启动完成后在SukiSU Nova中从本地导入一次，报告写入`/mnt/rescue/Piano-Switch-Report.*`。无需执行按钮或立即重启。检查码2表示休眠条件未满足，采集完整性以报告末行“采集结束”为准。启动计时属性可能缺失，开机后可见的服务不能证明早期解锁成功。
 
 - Android端在构建Visor后用`bash package.sh`生成`private/PianoSwitch.zip`。SukiSU Nova导入不会写EFI。包内的EFI文件仅用于比对。默认执行按钮只检查恢复条件。
 - Ubuntu端用`sudo bash ubuntu-check.sh`检查启动项、交换区和logind状态。返回2表示仍有阻碍。检测到等待中的进程时需要复查是否持续阻塞。
@@ -19,7 +19,7 @@
 
 ## 两套恢复卷与早期启动
 
-两套系统各自需要一块启动时能独立访问的加密块设备。Ubuntu使用`/dev/mapper/piano-ubuntu`，HyperOS使用`/dev/mapper/piano-hyperos`。每个卷使用独立密钥、LUKS2 UUID、交换区UUID和系统标签。禁止通过另一套系统挂载休眠中的ext4或F2FS，也不能把普通文件的物理区段交给另一系统直接写入。两边即使都看得见同一个文件，也无法保证分配位置、缓存和恢复状态一致。
+两套系统各自需要一块启动时能独立访问的加密块设备。Ubuntu使用`/dev/mapper/piano-ubuntu`，HyperOS早期程序需要建立`/dev/mapper/piano-hyperos`，运行时根据本次恢复设备号定位/dev/block下的节点并核对映射名称。每个卷使用独立密钥、LUKS2 UUID、交换区UUID和系统标签。禁止通过另一套系统挂载休眠中的ext4或F2FS，也不能把普通文件的物理区段交给另一系统直接写入。两边即使都看得见同一个文件，也无法保证分配位置、缓存和恢复状态一致。
 
 Ubuntu使用dracut和systemd。早期解锁必须先创建目标映射，内核参数中的`resume=/dev/mapper/piano-ubuntu`指向该映射。切换前同时检查活动交换区、映射和内核实际恢复设备。Android使用单独的早期启动路径。
 
@@ -52,6 +52,8 @@ ImageManager默认将映射描述保存在/metadata/gsi下。MapAllImages需要�
 SukiSU模块执行时报告实际挂载类型、QTEE模块、设备节点和KeyMint服务可见性。pin-query只对模块自带的module.prop调用F2FS_IOC_GET_PIN_FILE。成功只说明当前路径接受查询，无法确认固定文件、跨启动重建映射或密钥持久性。开机后服务可见也无法证明早期可用。
 
 ### 核对早期驱动
+
+在Ubuntu安装f2fs-tools、e2fsprogs和util-linux后可运行`sudo bash test-pin.sh`。脚本在/run的临时F2FS回环卷上固定128MiB文件，写入三个位置，卸载后重新只读挂载，比较固定标记、文件范围和样本内容。测试不接触Android分区，不证明Android的加密映射能在首次挂载前重建。
 
 使用普通账户运行`bash audit-ramdisk.sh /path/to/vendor_boot.img`。需要unpack_bootimg、lz4、cpio和kmod。仅处理可信的单段LZ4原厂镜像副本。脚本在临时目录重建模块索引，用modprobe的只读依赖查询比较普通启动和Recovery清单。厂商镜像可能缺少modules.order和内建模块索引，检查范围限于镜像内的可加载模块。
 

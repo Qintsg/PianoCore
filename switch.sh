@@ -14,12 +14,13 @@ if [ -x /system/bin/getprop ]; then
     target=ubuntu
     devices=/dev/block/by-name
     run=/dev
-    mapping=/dev/mapper/piano-hyperos
+    expected=piano-hyperos
 else
     target=hyperos
     devices=/dev/disk/by-partlabel
     run=/run
     mapping=/dev/mapper/piano-ubuntu
+    expected=piano-ubuntu
 fi
 share=$devices/piano_share
 if [ -e "$share" ] || [ -L "$share" ] || grep -qsx PARTNAME=piano_share /sys/class/block/*/uevent; then
@@ -41,6 +42,10 @@ dev=$(cat /sys/power/resume)
 [ "$dev" != 0:0 ] && [ "$(cat /sys/power/resume_offset)" = 0 ] || stop '需要独立恢复卷'
 node=$(readlink -f "/sys/dev/block/$dev")
 [ -r "$node/dm/uuid" ] || stop '缺少映射卷'
+[ "$(cat "$node/dm/name")" = "$expected" ] || stop '恢复映射名称不匹配'
+if [ "$target" = ubuntu ]; then
+    mapping=/dev/block/$(basename "$node")
+fi
 grep -q '^CRYPT-LUKS' "$node/dm/uuid" || stop '需要持久加密恢复卷'
 swap=$(awk 'NR>1 && $1 !~ /zram/ {print $1}' /proc/swaps)
 [ -b "$mapping" ] && [ "$(readlink -f "$mapping")" = "$(readlink -f "$swap")" ] ||

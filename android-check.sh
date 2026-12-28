@@ -20,7 +20,7 @@ fi
 for mod in qcom_scm qseecom_proxy si_core_module mem_object smcinvoke_dlkm; do
     if [ -d "/sys/module/$mod" ]; then echo "$mod 可见"; else echo "$mod 未见"; fi
 done
-for node in /dev/smcinvoke /dev/qseecom /dev/tee0 /dev/mapper/control; do
+for node in /dev/smcinvoke /dev/qseecom /dev/tee0 /dev/device-mapper /dev/mapper/control; do
     if [ -c "$node" ]; then echo "$node 可见"; else echo "$node 未见"; fi
 done
 if command -v service >/dev/null; then

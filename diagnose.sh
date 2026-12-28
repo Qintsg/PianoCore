@@ -16,7 +16,7 @@ awk -v id="$dev" '$3==id && $4=="/" && $5=="/mnt/rescue"{ok=1} END{exit !ok}' /p
 report=$("$bb" mktemp /mnt/rescue/Piano-Switch-Report.XXXXXXXX)
 echo "报告 $report"
 {
-    echo 'PianoSwitch 检查 1.0'
+    echo 'PianoSwitch 检查 1.1'
     for field in state disk resume resume_offset; do
         if [ -r "/sys/power/$field" ]; then echo "$field $(cat "/sys/power/$field")"; fi
     done

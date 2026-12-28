@@ -28,10 +28,10 @@ install -m 0755 diagnose.sh "$temp/"
 cat > "$temp/module.prop" <<'EOF'
 id=piano_switch_report
 name=PianoSwitch Report
-version=1.0
-versionCode=1
+version=1.1
+versionCode=2
 author=Qintsg
 description=导入时保存本机休眠条件报告，无开机任务。
 EOF
 (cd "$temp" && zip -Xq report.zip customize.sh diagnose.sh android-check.sh module.prop LICENSE skip_mount pin-query)
-mv "$temp/report.zip" private/PianoSwitch-Report-1.0.zip
+mv "$temp/report.zip" private/PianoSwitch-Report-1.1.zip
