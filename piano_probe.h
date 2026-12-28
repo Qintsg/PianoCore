@@ -17,6 +17,13 @@
 namespace piano {
 enum class Image { Invalid, Cold, Resume };
 
+// 未接入可信恢复授权时，只允许明确识别的普通交换区通过只读检查。
+constexpr bool AllowColdInspection(Image image) {
+    return image == Image::Cold;
+}
+static_assert(!AllowColdInspection(Image::Invalid));
+static_assert(!AllowColdInspection(Image::Resume));
+
 // 只接受本次内核实际发布的同名映射。设备号由内核分配，不能跨启动保存。
 inline bool MatchesVolume(dev_t dev, const std::string& os) {
     if (os != "ubuntu" && os != "hyperos") return false;

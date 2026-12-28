@@ -48,7 +48,7 @@ sudo bash test-ubuntu-early.sh
 
 Ubuntu使用dracut和systemd。早期解锁必须先创建目标映射，内核参数中的`resume=/dev/mapper/piano-ubuntu`指向该映射。切换前同时检查活动交换区、映射和内核实际恢复设备。Android使用单独的早期启动路径。
 
-`first-stage.patch`基于AOSP android16-release的system/core。它在加载模块后、首次挂载前调用`piano_probe.h`，由静态程序`resolve`检查映射身份和libblkid签名。只有普通交换区和原生S1SUSPEND签名可通过。程序从当前块设备取得设备号，拒绝沿用上次启动的编号。对休眠镜像发起恢复后，如果调用仍返回，补丁会终止启动，避免继续挂载。冷启动登记成功后在本次启动的/dev中记录设备号。
+`first-stage.patch`基于AOSP android16-release的system/core。含/piano的实验构建仅在普通启动时进行只读检查。要求内核未提供disk且恢复设备为0:0。首次挂载前由`piano_probe.h`调用`resolve`检查映射身份和libblkid签名，仅接受普通交换区。遇到S1SUSPEND或未知签名会终止本次init流程，可能触发设备重启。实验路径不写/sys/power/resume，不生成/dev/.piano-resume。缺少/piano时沿用AOSP行为。此保护只覆盖实验分支，不能隔离其他引导入口或恢复后内核的读写。
 
 补丁要求受信任的早期环境在调用前完成UFS设备发现、密钥获取和映射创建，并提供`/piano/resolve`、`/piano/luks.uuid`和`/piano/swap.uuid`。两个文件分别只含36个字符的UUID，不能带换行。不得同时配置原生静态恢复设备参数。标识检查无法验证镜像完整性，实际使用还需要防篡改和防重放机制。项目尚未提供设备端解锁、密钥托管和镜像认证。缺少这些条件时启用补丁可能导致无法开机。补丁仅供离线研究，尚未在原厂Android编译或启动。ZIP不含早期启动补丁。
 
@@ -119,6 +119,18 @@ audit-ufs-hook.py使用pyelftools和Capstone检查原厂ARM64驱动的重定位�
 ufshcd_hba_enable在探测、初始化和控制器复位时均可能执行。钩子只能用于已获授权后的槽位重编程，不能据此判断本次属于休眠恢复。不得在回调内等待依赖同一UFS设备的用户空间服务。
 
 恢复必须在存储请求仍被阻止时完成授权与密钥对象更新。[dm-default-key](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/drivers/md/dm-default-key.c)和[fscrypt](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/fs/crypto/inline_crypt.c)各自持有密钥对象。只更新已占用的槽位会遗漏后续分配使用的对象。控制器恢复路径还必须独立检查更新结果，失败时不得放行读写。当前缺少厂商提供的恢复授权接口和能够传播失败的实机恢复路径，保持自动恢复关闭。
+
+### 原厂安全休眠组件与失败处理
+
+[高通公开的安全休眠驱动](https://android.googlesource.com/kernel/msm/+/refs/heads/android-msm-p11-5.15-tm-wear-kr3-dr-p11/drivers/soc/qcom/qcom_secure_hibernation.c)在准备休眠时调用secs2d，配合页面加密及镜像保存钩子。这份代码来自其他设备的5.15分支，不能据此认定本机支持该机制。保护休眠镜像和为/data重新授权是两件事。
+
+普通用户可用`uv run audit-s2d.py 目录`检查可信的原厂副本，需要7z、mtools和GNU strings。目录下放置abl_a.img、uefi_a.img、imagefv_a.img、modem_a.img、解出的boot/kernel和lib/modules。脚本用pyelftools读取单一加载段，用7z解包固件卷，查询调制解调器固件目录、内核和模块中的公开名称。本机A槽三个固件卷共222个文件，ramdisk共449个模块，未匹配公开实现。私有协议、无名称的接口和实际授权结果无法由此判定。
+
+按Android 15的6.6通用内核源码，需要在三个位置处理失败。
+
+1. 发起恢复前完成认证。[software_resume](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/kernel/power/hibernate.c)在PM_RESTORE_PREPARE之前调用[swsusp_check](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/kernel/power/swap.c)，发现休眠签名后会写回交换区头。写入sysfs成功也不能证明恢复成功。未经授权不得提交恢复请求，不能依靠通知回调保护原始卷头。
+2. 诊断构建须从启动开始禁用休眠。通用内核的nohibernate参数使hibernation_available返回假，同时限制自动恢复、sysfs和[/dev/snapshot](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/kernel/power/user.c)。noresume只限制自动恢复。两者都不保护普通挂载，不能在有待恢复镜像时直接冷启动。未改动本机参数。
+3. 完成镜像切换后，[设备电源管理层](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/drivers/base/power/main.c)会记录设备恢复错误并继续处理其他设备。必须在已休眠的内核里预先实现对受保护请求的拦截，在首次放行前核对授权、密钥对象和硬件槽。失败时保持拦截，禁止普通挂载和日志回放。不能冻结整台UFS控制器后等待同一控制器提供授权数据。尚无本机可验证的授权提供方，未部署内核改动。
 
 ### 不改变分区表时的存储安排
 

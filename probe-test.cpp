@@ -15,5 +15,5 @@ int main(int argc, char** argv) {
         expected.st_rdev != found.st_rdev) return 2;
     auto result = piano::Probe(argv[1], argv[2], argv[3], argv[4], mapped.c_str(), number);
     if (result == piano::Image::Invalid && number.empty()) return 2;
-    return result == piano::Image::Cold && !number.empty() ? 0 : 1;
+    return piano::AllowColdInspection(result) && !number.empty() ? 0 : 1;
 }
