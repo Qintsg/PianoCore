@@ -23,3 +23,15 @@ install -m 0644 module.prop LICENSE "$temp/"
 touch "$temp/skip_mount"
 (cd "$temp" && zip -Xq module.zip action.sh switch.sh android-check.sh esp-request.sh module.prop LICENSE Visor-LICENSE.txt skip_mount private/*.efi pin-query private/hold-share)
 mv "$temp/module.zip" private/PianoSwitch.zip
+install -m 0644 diagnose-install.sh "$temp/customize.sh"
+install -m 0755 diagnose.sh "$temp/"
+cat > "$temp/module.prop" <<'EOF'
+id=piano_switch_report
+name=PianoSwitch Report
+version=1.0
+versionCode=1
+author=Qintsg
+description=导入时保存本机休眠条件报告，无开机任务。
+EOF
+(cd "$temp" && zip -Xq report.zip customize.sh diagnose.sh android-check.sh module.prop LICENSE skip_mount pin-query)
+mv "$temp/report.zip" private/PianoSwitch-Report-1.0.zip
