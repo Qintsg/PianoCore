@@ -15,14 +15,14 @@ if [ -x /system/bin/getprop ]; then
     target=ubuntu
     devices=/dev/block/by-name
     run=/dev
-    [ "$(getprop ro.boot.hibernation_resume_device)" = "$(cat /sys/power/resume)" ] ||
-        stop 'Android早期恢复设备与运行状态不一致'
+    mapping=/dev/mapper/piano-hyperos
 else
     bash ./ubuntu-check.sh
     target=hyperos
     devices=/dev/disk/by-partlabel
     run=/run
-    grep -qw "resume=$(cat /sys/power/resume)" /proc/cmdline || stop '缺少明确的早期恢复参数'
+    mapping=/dev/mapper/piano-ubuntu
+    tr ' ' '\n' < /proc/cmdline | grep -Fxq "resume=$mapping" || stop '缺少明确的早期恢复参数'
 fi
 dev=$(cat /sys/power/resume)
 [ "$dev" != 0:0 ] && [ "$(cat /sys/power/resume_offset)" = 0 ] || stop '需要独立恢复卷'
@@ -30,6 +30,8 @@ node=$(readlink -f "/sys/dev/block/$dev")
 [ -r "$node/dm/uuid" ] || stop '缺少映射卷'
 grep -q '^CRYPT-LUKS' "$node/dm/uuid" || stop '需要持久加密恢复卷'
 swap=$(awk 'NR>1 && $1 !~ /zram/ {print $1}' /proc/swaps)
+[ -b "$mapping" ] && [ "$(readlink -f "$mapping")" = "$(readlink -f "$swap")" ] ||
+    stop '活动交换区与本系统早期映射不一致'
 [ -b "$swap" ] && [ "$(basename "$(readlink -f "$swap")")" = "$(basename "$node")" ] ||
     stop '活动交换区和恢复卷不匹配'
 awk 'NR==FNR && $1=="MemTotal:" {ram=$2;next} $1==s && ram>0 && $3-$4>ram {ok=1} END{exit !ok}' s="$swap" /proc/meminfo /proc/swaps ||

@@ -15,6 +15,29 @@
 
 只有两端分别通过实际休眠、恢复、解锁和外设测试后，才可由维护者在受保护的安装目录登记本机验证记录。模块不提供该记录。实验路径会登记一次性目标、卸载EFI、请求内核写盘后重启，并在恢复或休眠调用失败返回时尝试清理。该路径直接调用内核，缺少桌面休眠钩子及Android锁屏联动，异常断电后也可能残留请求。不得用于日常设备。详见[内核休眠注意事项](https://docs.kernel.org/power/swsusp.html)。
 
+## 两套恢复卷与早期启动
+
+两套系统各自需要一块启动时能独立访问的加密块设备。Ubuntu使用`/dev/mapper/piano-ubuntu`，HyperOS使用`/dev/mapper/piano-hyperos`。每个卷使用独立密钥、LUKS2 UUID、交换区UUID和系统标签。禁止通过另一套系统挂载休眠中的ext4或F2FS，也不能把普通文件的物理区段交给另一系统直接写入。两边即使都看得见同一个文件，也无法保证分配位置、缓存和恢复状态一致。
+
+Ubuntu使用dracut和systemd。早期解锁必须先创建目标映射，内核参数中的`resume=/dev/mapper/piano-ubuntu`指向该映射。切换前同时检查活动交换区、映射和内核实际恢复设备。Android使用单独的早期启动路径。
+
+`first-stage.patch`基于AOSP android16-release的system/core。它在加载模块后、首次挂载前调用`piano_probe.h`，由静态程序`resolve`检查映射身份和libblkid签名。只有普通交换区和原生S1SUSPEND签名可通过。程序从当前块设备取得设备号，拒绝沿用上次启动的编号。对休眠镜像发起恢复后，如果调用仍返回，补丁会终止启动，避免继续挂载。冷启动登记成功后在本次启动的/dev中记录设备号。
+
+补丁要求受信任的早期环境在调用前完成UFS设备发现、密钥获取和映射创建，并提供`/piano/resolve`、`/piano/luks.uuid`和`/piano/swap.uuid`。两个文件分别只含36个字符的UUID，不能带换行。不得同时配置原生静态恢复设备参数。标识检查无法验证镜像完整性，实际使用还需要防篡改和防重放机制。项目尚未提供设备端解锁、密钥托管和镜像认证。缺少这些条件时启用补丁可能导致无法开机。补丁仅供离线研究，尚未在原厂Android编译或启动。ZIP不含早期启动补丁。
+
+### 加密卷测试
+
+需要ARM64 Ubuntu、GCC、G++、libblkid-dev、uuid-dev、cryptsetup-bin和util-linux。在ext4的/var/tmp中需要超过40GiB可用空间，/run应为tmpfs。检查脚本后在项目目录运行。
+
+```sh
+mkdir -p private
+gcc -O2 -Wall -Wextra -Werror -static resolve.c -lblkid -luuid -o private/resolve
+g++ -std=c++17 -O2 -Wall -Wextra -Werror probe-test.cpp -o private/probe-test
+sudo bash test-volumes.sh
+```
+
+测试临时预分配两个16GiB文件并建立真实LUKS2映射。脚本检查交叉解锁失败、重开后身份不变、错卷拒绝和普通交换区识别，结束后关闭映射并清理文件。全程不激活交换区。这里的16GiB只用于测试，实际容量还要考虑已用交换空间。该测试没有生成休眠镜像，也没有验证真实恢复。
+
 ## 构建与测试
 
 在ARM64 Ubuntu安装GNU-EFI、GCC、binutils、make、patch、mtools、dosfstools、BusyBox、zip和jq。准备[Visor上游](https://github.com/IO-ZetZor/Visor-BootManager)源码，包含提交`71a05b5945e37903cfeeaf69c76220fdf5861ac9`。

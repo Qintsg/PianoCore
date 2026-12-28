@@ -18,8 +18,8 @@ grep -qw disk /sys/power/state || block '内核未提供磁盘休眠'
 grep -qw reboot /sys/power/disk || block '休眠后不能重启'
 [ "$(cat /sys/power/resume)" != 0:0 ] || block '缺少恢复设备'
 awk 'NR>1 && $1 !~ /zram/ {ok=1} END {exit !ok}' /proc/swaps || block '缺少持久交换区'
-[ -n "$(/system/bin/getprop ro.boot.hibernation_resume_device)" ] ||
-    block 'Android未发布恢复设备属性'
+[ -r /dev/.piano-resume ] && [ "$(cat /dev/.piano-resume)" = "$(cat /sys/power/resume)" ] ||
+    block '未确认早期启动已识别当前恢复卷'
 for file in /mnt/vendor/persist/sunuefi/storage/grow.pending \
             /mnt/vendor/persist/sunuefi/storage/grow.attempt \
             /data/adb/piano-sunuefi/storage/android-expansion.json; do

@@ -1,0 +1,48 @@
+--- a/init/first_stage_init.cpp
++++ b/init/first_stage_init.cpp
+@@ -16,4 +16,5 @@
+
+ #include "first_stage_init.h"
++#include "piano_probe.h"
+
+ #include <dirent.h>
+@@ -460,5 +461,38 @@
+     }
+
+-    MaybeResumeFromHibernation(bootconfig);
++    // 仅供已在加载驱动后建立独立加密映射的设备构建使用。
++    int piano_dir = access("/piano", F_OK);
++    if (piano_dir && errno != ENOENT) LOG(FATAL) << "PianoSwitch: cannot check ramdisk";
++    if (boot_mode == BootMode::NORMAL_MODE && piano_dir == 0) {
++        std::string outer, inner, number, conflict, offset;
++        android::fs_mgr::GetBootconfigFromString(
++                bootconfig, "androidboot.hibernation_resume_device", &conflict);
++        if (!conflict.empty() ||
++            !android::base::ReadFileToString("/piano/luks.uuid", &outer) ||
++            !android::base::ReadFileToString("/piano/swap.uuid", &inner) ||
++            outer.size() != 36 || inner.size() != 36 ||
++            !android::base::ReadFileToString("/sys/power/resume_offset", &offset) ||
++            offset != "0\n") {
++            LOG(FATAL) << "PianoSwitch: invalid early resume configuration";
++        }
++        auto image = piano::Probe("/piano/resolve", "hyperos", outer.c_str(), inner.c_str(),
++                                  "/dev/mapper/piano-hyperos", number);
++        if (image == piano::Image::Invalid) {
++            LOG(FATAL) << "PianoSwitch: volume identity check failed";
++        }
++        android::base::unique_fd target(open("/sys/power/resume", O_WRONLY | O_CLOEXEC));
++        if (target < 0 || !android::base::WriteStringToFd(number, target) ||
++            image == piano::Image::Resume) {
++            LOG(FATAL) << "PianoSwitch: resume failed or unexpectedly returned";
++        }
++        std::string current;
++        if (!android::base::ReadFileToString("/sys/power/resume", &current) ||
++            current != number + "\n" ||
++            !android::base::WriteStringToFile(number, "/dev/.piano-resume")) {
++            LOG(FATAL) << "PianoSwitch: device registration failed";
++        }
++    } else {
++        MaybeResumeFromHibernation(bootconfig);
++    }
+
+     std::unique_ptr<FirstStageMount> fsm;
