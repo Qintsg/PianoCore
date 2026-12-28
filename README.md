@@ -20,6 +20,7 @@ gcc -O2 -Wall -Wextra -Werror -static -s reserve-android.c -o private/reserve-an
 gcc -O2 -Wall -Wextra -Werror -DPIANO_LOOP_LAB reserve-android.c -o private/loop-map
 sudo bash test-reserve.sh
 sudo bash test-reserve.sh --fragmented
+sudo bash test-ubuntu-early.sh
 ```
 
 带`--fragmented`的测试在独立F2FS回环卷中交错分配两个固定文件，要求恢复卷的实际范围超过256段，以覆盖多次FIEMAP查询。脚本在未激活的临时加密交换区内写入511处随机样本，卸载文件系统后重建只读映射，解锁并逐处比较。测试使用临时密钥，不访问实机预留文件。
@@ -32,6 +33,8 @@ sudo bash test-reserve.sh --fragmented
 - Ubuntu端用`sudo bash ubuntu-check.sh`检查启动项、交换区和logind状态。返回2表示仍有阻碍。检测到等待中的进程时需要复查是否持续阻塞。
 
 两个系统分别需要可用的持久休眠介质和早期恢复路径。仅有zram或内核支持disk不足以保留会话。休眠后不得从另一个系统写入已休眠系统挂载的文件系统。调整分区、更新系统、切换内核之前，必须先正常恢复并结束所有待恢复会话。
+
+`test-ubuntu-early.sh`在/run建立512MiB临时ext4卷，写入256MiB的LUKS2交换区。卸载ext4后按区段重建只读设备，用veritysetup验证密文，再检查卷身份、交换区和损坏的校验树。根哈希只保存在本次实验的内存文件系统中，跨启动认证和防重放仍需可信存储。
 
 ## 交替休眠实验
 
@@ -62,6 +65,17 @@ ext4可能将预分配范围标为unwritten。绕过文件系统写入不能让e
 `unlock.c`是早期解锁程序的Linux实验实现。受信任的父进程通过匿名管道传入64字节高熵口令并关闭写端。程序检查LUKS2 UUID，只允许块设备，使用libcryptsetup创建系统专属映射。输入缓冲区锁定在内存中，用完清零。随后由`piano_probe.h`和`resolve`检查映射与交换区。这一步仍需要在Android移植依赖并接入可信密钥服务。当前测试使用临时随机口令，不验证跨启动密钥持久性。
 
 原厂A槽的两个早期ramdisk中能找到QSEE和SMC相关内核模块，但未找到独立的KeyMint服务或cryptsetup程序。仅凭QTEE设备节点无法确认提前解锁可用。实际接入需在挂载用户数据之前建立可信密钥访问，验证受信任启动状态和防重放策略，再向解锁程序提供本系统密钥。不要在已休眠系统的数据卷上尝试解锁实验。
+
+### 首次挂载前的密钥来源
+
+在ARM64主机上用普通用户执行`bash audit-keymint.sh vendor_a.img vendor_ramdisk00`。输入为可信的原厂EROFS镜像和LZ4格式的vendor ramdisk。需要支持`--cat`的dump.erofs、binutils、lz4和cpio。脚本只读取启动配置、动态依赖和UFS模块的调用关系。
+
+本机A槽的vendor.keymint-qti和vendor.qseecomd由`on init`启动，程序和依赖在/vendor。KeyMint依赖Binder和libqtikeymint，qseecomd依赖libQSEEComAPI和libminkdescriptor。[AOSP的恢复检查](https://android.googlesource.com/platform/system/core/+/android16-release/init/first_stage_init.cpp)早于首次挂载。提前加载四个驱动仍缺少此时能调用的可信服务。`vendor.car.hiber=hiberExit`触发的服务重启发生在用户空间，不能保证恢复内核首次访问存储时密钥已可用。
+
+恢复要处理两组密钥。
+
+1. 休眠卷使用独立随机密钥。需要厂商支持的QTEE可信应用和ramdisk客户端，在无需挂载/vendor、/metadata和/data的条件下核验启动身份、卷标识、映射、镜像摘要及单次恢复计数，再解封装并经私有管道交给unlock。尚未确认本机提供此接口。
+2. /data的元数据加密和文件加密使用[硬件封装密钥](https://source.android.com/docs/security/features/encryption/hw-wrapped-keys)。[KeyMint](https://android.googlesource.com/platform/hardware/interfaces/+/refs/heads/main/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl)的`convertStorageKeyToEphemeral`用于生成本次启动有效的存储密钥封装。UFS模块中可见`ufshcd_crypto_enable`调用`blk_crypto_reprogram_all_keys`。还需验证恢复内核如何在首次读写前取得本次有效的封装。若休眠文件本身也经过元数据加密，读取镜像前就需要重建该层。
 
 ### 不改变分区表时的存储安排
 

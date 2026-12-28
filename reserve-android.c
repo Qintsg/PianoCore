@@ -29,6 +29,8 @@ static void need(int ok, const char *what) {
     }
 }
 
+static unsigned inspect_ranges(int fd, unsigned long long bytes);
+
 static void check(int fd) {
     struct stat st;
     int flags = 0;
@@ -39,14 +41,23 @@ static void check(int fd) {
     need(!ioctl(fd, FS_IOC_GETFLAGS, &flags) && (flags & FS_NOCOW_FL) &&
          !(flags & (FS_ENCRYPT_FL | FS_COMPR_FL)), "不满足固定文件条件");
     need(!ioctl(fd, F2FS_IOC_GET_PIN_FILE, &moves) && !moves, "文件曾发生移动或无法查询");
+    unsigned count = inspect_ranges(fd, CAP);
+    fprintf(stderr, "固定文件16GiB，范围数 %u，移动计数 %u\n", count, moves);
+}
+
+static unsigned inspect_ranges(int fd, unsigned long long bytes) {
+#ifdef PIANO_LOOP_LAB
+    struct stat source;
+    need(!fstat(fd, &source) && major(source.st_dev) == 7, "拒绝非回环文件");
+#endif
     struct fiemap *map = calloc(1, sizeof(*map) + 256 * sizeof(struct fiemap_extent));
     need(map != NULL, "内存不足");
     unsigned long long pos = 0;
     unsigned count = 0;
-    while (pos < CAP) {
+    while (pos < bytes) {
         memset(map, 0, sizeof(*map));
         map->fm_start = pos;
-        map->fm_length = CAP - pos;
+        map->fm_length = bytes - pos;
         map->fm_extent_count = 256;
         map->fm_flags = FIEMAP_FLAG_SYNC;
         need(!ioctl(fd, FS_IOC_FIEMAP, map) && map->fm_mapped_extents, "无法读取完整范围");
@@ -55,13 +66,12 @@ static void check(int fd) {
             const unsigned allowed = FIEMAP_EXTENT_LAST | FIEMAP_EXTENT_MERGED;
             if (e->fe_flags & ~allowed)
                 fprintf(stderr, "范围标志 0x%x\n", e->fe_flags);
-            need(e->fe_logical == pos && e->fe_length && e->fe_length <= CAP - pos &&
+            need(e->fe_logical == pos && e->fe_length && e->fe_length <= bytes - pos &&
                  !(e->fe_flags & ~allowed) && e->fe_physical &&
                  !((e->fe_physical | e->fe_length) % 4096), "存在空洞、未初始化或不支持的范围");
             pos += e->fe_length;
 #ifdef PIANO_LOOP_LAB
             /* 实验构建仅对临时回环卷中的固定文件生成范围。 */
-            need(major(st.st_dev) == 7, "仅支持回环实验卷");
             printf("[%llu,%llu,%llu]\n", (unsigned long long)e->fe_logical / 512,
                    (unsigned long long)e->fe_length / 512,
                    (unsigned long long)e->fe_physical / 512);
@@ -70,7 +80,7 @@ static void check(int fd) {
         }
     }
     free(map);
-    fprintf(stderr, "固定文件16GiB，范围数 %u，移动计数 %u\n", count, moves);
+    return count;
 }
 
 int main(int argc, char **argv) {
@@ -79,6 +89,20 @@ int main(int argc, char **argv) {
     struct statfs fs;
     struct stat dir;
     int d = open(".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+#ifdef PIANO_LOOP_LAB
+    need(d >= 0 && !fstat(d, &dir) && major(dir.st_dev) == 7, "仅支持回环实验卷");
+    if (!strcmp(argv[1], "ext4-lab")) {
+        const unsigned long long bytes = GIB / 4;
+        int fd = openat(d, "ubuntu.img", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+        struct stat st;
+        need(fd >= 0 && !fstat(fd, &st) && st.st_dev == dir.st_dev &&
+             !fstatfs(fd, &fs) && fs.f_type == EXT4_SUPER_MAGIC && S_ISREG(st.st_mode) &&
+             st.st_size == (off_t)bytes && st.st_nlink == 1 && st.st_uid == 0,
+             "需要临时ext4实验文件");
+        fprintf(stderr, "ext4范围数 %u\n", inspect_ranges(fd, bytes));
+        return 0;
+    }
+#endif
     need(d >= 0 && !fstat(d, &dir) && !dir.st_uid && (dir.st_mode & 07777) == 0700 &&
          !fstatfs(d, &fs) && (unsigned long)fs.f_type == F2FS_SUPER_MAGIC &&
          fs.f_bsize == 4096, "仅限私有4KiB F2FS目录");
