@@ -214,7 +214,7 @@ done:
         FreePool(base);
     if (result)
         FreePool(result);
-    Print(L"Piano: %s: %r. Select the original Ubuntu entry.\r\n", step, status);
+    Print(L"Piano: %s: %r. Select HyperOS in Visor.\r\n", step, status);
     BS->Stall(4000000);
     return status;
 }

@@ -26,7 +26,7 @@
 原始Linux设备树缺少Gunyah资源管理器信息。内核能发现虚拟机监控程序，资源管理器仍无法绑定。[PianoGunyah.efi](../virtualization/gunyah/)在每次启动时读取原厂引导器留下的设备树，将本次资源交给Linux，沿用现有内核和initrd。
 
 - **实机启动。** 独立入口启动验证后，把引导程序合入Ubuntu入口。Visor菜单只保留默认HyperOS和Ubuntu。运行时设备树可见资源管理器及主域，按需加载驱动后曾出现`/dev/gunyah`。
-- **离线重建。** 用本机设备树副本和同型号参考树验证交接。重建的EFI应用与在用程序一致。仓库另外收录[GunyahVM 1.8.0的ARM64来宾固件](../virtualization/edk2/)，来宾磁盘及变量留在本机。
+- **离线重建。** 用本机设备树副本和同型号参考树验证交接。[实机版本](../virtualization/gunyah/README.md#离线构建)从提交`532ff9a`重建，与在用程序一致。更新恢复提示的构建只完成离线验证。仓库另外收录[GunyahVM 1.8.0的ARM64来宾固件](../virtualization/edk2/)，来宾磁盘及变量留在本机。
 - **来宾启动。** 一台9216MiB来宾在`MEM_ACCEPT`阶段收到`0x9 MAP_FAILED`。内存规整后复测结果相同。1GiB来宾的[检查脚本](../virtualization/gunyah/smoke.sh)已完成准备阶段，尚未取得来宾用户空间的串口结果。
 
 ## 2026-12-28 · 正常重启切换

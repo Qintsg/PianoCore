@@ -30,7 +30,14 @@
 
 构建脚本在临时目录解包GNU-EFI 4.0.0-1、musl-dev 1.2.5-3build1、libfdt 1.7.2和固定提交的交接头文件与SunUEFI样本。输入可能带有设备标识，放在`private/`下。合并测试只在内存进行。若运行时树已经含有资源，测试会检查GunyahVM能读取它，并拒绝再次注入。
 
-`private/PianoGunyah.efi`是本地构建结果。[prebuilt/PianoGunyah.efi](prebuilt/PianoGunyah.efi)取自本机已用过的构建。2026-12-28在上述环境重建，与EFI卷里的同名文件逐字节一致。依赖许可见[licenses](licenses/)。构建不安装、不改菜单。
+`private/PianoGunyah.efi`是本地构建结果。[预编译程序](prebuilt/PianoGunyah.efi)由本目录源码生成，出错时会提示从Visor选择HyperOS。该构建已通过设备树交接检查，未写入平板。依赖许可见[licenses](licenses/)。构建不安装、不改菜单。
+
+[实机在用的EFI与对应源码](https://github.com/Qintsg/PianoCore/tree/532ff9a9d78a95c4126c5783f55f1e20856e2bd6/platform/virtualization/gunyah/)保存在提交`532ff9a`。2026-12-28在上述环境重建过该提交，生成文件与EFI卷中的程序逐字节一致。从仓库根目录运行以下命令，将归档版本提取到独立目录，保留当前构建。
+
+```sh
+mkdir -p out
+build=$(mktemp -d out/gunyah.XXXXXXXX) && git show 532ff9a:platform/virtualization/gunyah/prebuilt/PianoGunyah.efi > "$build/PianoGunyah.efi"
+```
 
 ## 验证范围
 
@@ -38,4 +45,6 @@
 
 `./smoke.sh --run`会尝试加载模块并启动真实来宾，需单独决定是否运行。脚本检查固件资源、物理平板识别和设备权限，用包内crosvm和ARM64内核运行1个虚拟CPU、1GiB内存的临时来宾，不连接磁盘和网络。通过条件是来宾用户空间经串口返回`PIANO_GUEST_RUNNING aarch64`及内核版本，测试进程正常退出。本次只验证了准备阶段。
 
-如需恢复直接引导Linux，使用同一台设备保存的旧菜单与对应的内核、initrd和设备树。核对根分区标识、文件路径和引导参数，保留可独立启动的恢复环境。仓库不包含任何设备的原始菜单或分区备份。
+## 恢复入口
+
+当前菜单只有一个Ubuntu入口。若实机在用的程序提示选择原Ubuntu入口，请在Visor手动选择HyperOS。重新选择Ubuntu仍会进入同一个EFI程序。要恢复直接引导Linux，请从独立恢复环境启动，使用同一台设备保存的旧菜单与对应的内核、initrd和设备树。核对根分区标识、文件路径和引导参数，保留可独立启动的恢复环境。仓库不包含任何设备的原始菜单或分区备份。
