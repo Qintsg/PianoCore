@@ -55,6 +55,14 @@ SukiSU模块执行时报告实际挂载类型、QTEE模块、设备节点和KeyM
 
 本机A、B槽普通启动清单均已覆盖qcom-scm。按依赖顺序还需要qseecom_proxy、si_core_module、mem_object和smcinvoke_dlkm，Recovery清单已覆盖这四项。静态依赖齐全不代表在该时点加载安全。需核对TrustZone监听器和RPMB服务的接管顺序，确认密钥服务能在首次挂载前运行。当前没有加载驱动或调整原厂清单的安装脚本。
 
+### 早期加载与共享卷实验
+
+`early-qtee.patch`只供普通用户在解出的原厂vendor ramdisk副本上使用。进入副本根目录执行`patch -p1 --fuzz=0 < /path/to/early-qtee.patch`。它在普通modules.load末尾添加四个模块。原厂启用并行加载，清单顺序无法保证服务就绪。first-stage.patch在加载阶段结束后检查四个模块的sysfs目录，仍需验证设备节点、TrustZone通信、RPMB监听器、密钥服务及映射认证。模块目录存在不代表服务成功。不要将这些实验文件刷入实机。
+
+在ARM64 Ubuntu运行`bash package.sh`构建后，使用`sudo bash test-handoff.sh`可在/run的临时文件上测试。需要OpenSSL 3、jq、dmsetup、exfatprogs、util-linux及BusyBox。脚本为4KiB扇区回环设备生成当次实验的Ed25519密钥和映射描述，检查签名、启动标识、容量、范围、卷身份和版本，再建立只读dm-linear设备并读回全部内容。实验以进程内预期值检查版本，未接入硬件计数器。密钥仅用于本次测试。实验未读取真实Android文件地址，也不提供可用于实机的启动凭据。
+
+未来的共享卷约定GPT名称为`piano_share`，只存放文档、下载和媒体。切换前须自行关闭应用并完整卸载。switch.sh识别到该卷时通过hold-share独占块设备，直到切换进程结束。测试覆盖挂载时拒绝切换、持有期间拒绝重新挂载以及释放后重新挂载。该约定仅适用于直接挂载的独立分区。不能把同一底层区域通过别名重新映射，也不能在休眠期间保留另一个系统的挂载。模块不会创建、自动挂载或自动卸载共享卷。Android内部卷挂载权限和UniXNU的文件系统支持仍需分别验证。
+
 ### 加密卷测试
 
 需要ARM64 Ubuntu、GCC、G++、libblkid-dev、uuid-dev、libcryptsetup-dev、cryptsetup-bin、udev和util-linux。在ext4的/var/tmp中需要超过40GiB可用空间，/run应为tmpfs。检查脚本后在项目目录运行。

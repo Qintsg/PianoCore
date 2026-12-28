@@ -11,17 +11,30 @@ stop() { echo "$*" >&2; exit 2; }
 base=$(cd "$(dirname "$0")" && pwd -P)
 cd "$base"
 if [ -x /system/bin/getprop ]; then
-    sh ./android-check.sh
     target=ubuntu
     devices=/dev/block/by-name
     run=/dev
     mapping=/dev/mapper/piano-hyperos
 else
-    bash ./ubuntu-check.sh
     target=hyperos
     devices=/dev/disk/by-partlabel
     run=/run
     mapping=/dev/mapper/piano-ubuntu
+fi
+share=$devices/piano_share
+if [ -e "$share" ] || [ -L "$share" ] || grep -qsx PARTNAME=piano_share /sys/class/block/*/uevent; then
+    [ -b "$share" ] || stop '无法定位共享卷'
+    [ -x ./private/hold-share ] || stop '缺少共享卷保护程序'
+    if [ "${1:-}" != --holding ]; then
+        exec ./private/hold-share "$share" sh ./switch.sh --holding "$@"
+    fi
+    shift
+    [ "/proc/$$/fd/9" -ef "$share" ] || stop '共享卷保护已丢失'
+fi
+if [ "$target" = ubuntu ]; then
+    sh ./android-check.sh
+else
+    bash ./ubuntu-check.sh
     tr ' ' '\n' < /proc/cmdline | grep -Fxq "resume=$mapping" || stop '缺少明确的早期恢复参数'
 fi
 dev=$(cat /sys/power/resume)
