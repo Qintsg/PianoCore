@@ -2,7 +2,7 @@
 
 [中文](INSTALL.md) | [Project overview](../README.en.md) | [Fastboot, switching and recovery](FLASHING.en.md)
 
-This guide installs the release on a Xiaomi Pad 8 Pro (`piano`), either as a dual boot next to Android or as a Linux-only installation; [step 4](#4-partition-layout) describes both layouts, and every other step is the same. There is no graphical installer yet: follow this guide yourself, or hand it to an AI assistant as described on the [project page](../README.en.md#recommended-let-an-ai-assistant-install-it). The new partition table ([step 6](#6-write-the-partition-table-on-the-tablet)) is written from the maintenance RAM image of the release directory. Read the whole guide before starting. This procedure was carried out once in full on the test unit with v0.2.0.
+This guide installs the release on a Xiaomi Pad 8 Pro (`piano`), either as a dual boot next to Android or as a Linux-only installation; [step 4](#4-partition-layout) describes both layouts, and every other step is the same. There is no graphical installer yet: follow this guide yourself, or hand it to an AI assistant as described on the [upstream guide](UBUNTU.en.md#recommended-let-an-ai-assistant-install-it). The new partition table ([step 6](#6-write-the-partition-table-on-the-tablet)) is written from the maintenance RAM image of the release directory. Read the whole guide before starting. This procedure was carried out once in full on the test unit with v0.2.0.
 
 Every release uses this installation procedure. Existing installations should follow [the upgrade guide](UPGRADE.en.md), without repartitioning or flashing the root image.
 
@@ -32,7 +32,7 @@ Steps that use standard commands because no project tool exists yet are marked *
 | The release directory | every file of one release, not mixed with other releases |
 | Free host space | about 40 GB: the backup (16 GB on the test unit), the release (about 9 GB) and the data image |
 
-Restore the release directory from the release assets as in the [README's manual installation](../README.en.md#manual-installation); use only the complete directory of one version and never mix in files of another.
+Restore the release directory from the release assets as in the [upstream manual installation guide](UBUNTU.en.md#manual-installation); use only the complete directory of one version and never mix in files of another.
 
 REPO is the absolute path to the integration checkout at the release’s recorded commit. RELEASE is the extracted release directory. WORK is a private installation directory outside the checkout. Run subsequent host commands from WORK; use `"$REPO/tools/NAME"` for source tools and `"$RELEASE/PATH"` for release files.
 Set these paths in each host terminal you use. The next check validates every file in RELEASE.
@@ -581,7 +581,7 @@ the host ([FLASHING.en.md](FLASHING.en.md#from-the-host-piano-switchpy)).
   Android has 16 GiB and is kept for emergencies; you do not need to switch to it. Reinstall the
   root manager app if you need root; the root-patched `init_boot_a` is unchanged. After changing the
   root patch in slot A, refresh the stored Android set ([FLASHING.en.md](FLASHING.en.md#image-sets)).
-- **Known issues and support status:** [README](../README.en.md#hardware-support), the release's
+- **Known issues and support status:** [upstream guide](UBUNTU.en.md#hardware-support), the release's
   `RELEASE-NOTES.md`.
 
 ## Troubleshooting

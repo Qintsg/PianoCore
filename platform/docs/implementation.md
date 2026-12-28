@@ -1,0 +1,79 @@
+# 小米平板8 Pro实现记录
+
+[项目首页](../../README.md) · [代码目录和验证方法](../README.md) · [切换器使用说明](../boot/switch/docs/cold.md)
+
+## 测试环境
+
+开发设备为BOE屏小米平板8 Pro（`piano`）。Ubuntu 26.04使用`7.4.0-rc2-piano113`，Android 17的A槽原厂内核为6.6.118。Visor版本为1.5.7。下文的实机结果限于这一组合，其他屏幕、容量、固件和启动布局需分别确认。
+
+## 2026-12-27 · 外设与固件
+
+| 部件 | 实机结果 | 相关实现 |
+| --- | --- | --- |
+| 显示与图形 | BOE面板运行于3200×2136、120Hz。GNOME使用Adreno 830和Mesa 26.2.6 | [发行版支持表](../../docs/UBUNTU.md#硬件支持) |
+| 视频与NPU | Iris对H.264、H.265分别完成硬件编解码，均输出557帧。`npu-demo`用HTP0完成推理 | [上游设备包](../../device/) |
+| 无线与触控笔 | WCN7860的Wi-Fi和蓝牙可用。蓝牙鼠标与焦点触控笔Pro可同时连接，笔有独立的输入设备 | [蓝牙和笔服务](../devices/input/) |
+| 键盘与触控板 | Nanosic WN8030键盘正常输入，首次滑动后登记触控板。原厂认证成功过一次，自动重连认证仍有故障 | [键盘记录](../devices/) |
+| 红外与时钟 | 活动桌面用户能查询发射、载波与占空比能力，未发射信号。PMIC时钟年份异常，chrony完成网络校时 | [红外能力检查](../devices/input/#内置红外) |
+| 声音、相机与传感器 | PipeWire登记扬声器和内置麦克风，前后摄服务有出帧记录，加速度计和环境光有读数 | [传感器说明](../../device/sensors/README.zh-CN.md) |
+
+**触控笔。** BlueZ曾在内核创建HID输入设备前就报告连接完成。M80p吸附时还出现过无线槽位耗尽。笔服务增加[HID就绪通知](../devices/input/73-piano-pen-ready.rules)，仅在笔座确认同一支已配对的笔且槽位耗尽时尝试重连一次。重新连接后能观察到`hid_xiaomi`、`Piano Focus Pen Pro`和FE12通知。用户确认部分应用能点击，Codex仍有部分区域只响应移动。设备登记和应用处理点击分开验证。
+
+**认证和指纹。** 键盘与触控板的输入路径在工作。本次回到Ubuntu后，`piano-keyboard-auth.service`注册RPMB监听器仍返回`0xffffff9d`。侧边指纹在Ubuntu的fprintd中没有可用设备。[指纹记录](../devices/fingerprint/)列出了Android驱动依赖和Ubuntu验证条件。
+
+## 2026-12-27至28 · Gunyah与启动菜单
+
+原始Linux设备树缺少Gunyah资源管理器信息。内核能发现虚拟机监控程序，资源管理器仍无法绑定。[PianoGunyah.efi](../virtualization/gunyah/)在每次启动时读取原厂引导器留下的设备树，将本次资源交给Linux，沿用现有内核和initrd。
+
+- **实机启动。** 独立入口启动验证后，把引导程序合入Ubuntu入口。Visor菜单只保留默认HyperOS和Ubuntu。运行时设备树可见资源管理器及主域，按需加载驱动后曾出现`/dev/gunyah`。
+- **离线重建。** 用本机设备树副本和同型号参考树验证交接。重建的EFI应用与在用程序一致。仓库另外收录[GunyahVM 1.8.0的ARM64来宾固件](../virtualization/edk2/)，来宾磁盘及变量留在本机。
+- **来宾启动。** 一台9216MiB来宾在`MEM_ACCEPT`阶段收到`0x9 MAP_FAILED`。内存规整后复测结果相同。1GiB来宾的[检查脚本](../virtualization/gunyah/smoke.sh)已完成准备阶段，尚未取得来宾用户空间的串口结果。
+
+## 2026-12-28 · 正常重启切换
+
+HyperOS和Ubuntu均可通过手动点选Visor菜单进入。最近一次往返两端都是手选，不能用来判断自动选择是否生效。
+
+| 环节 | 已做的工作 | 验证结果 |
+| --- | --- | --- |
+| [Ubuntu桌面入口](../boot/switch/ubuntu/) | 右键提供只读预检，确认切换后使用Visor支持的单次启动变量 | 入口已安装，预检通过，恢复服务已启用。未发起实际重启 |
+| [Android模块](../boot/switch/android/cold/) | `PianoSwitch-Cold-1.1.zip`导入时预检，用户执行后才请求重启到Ubuntu | 本机包已生成并在rescue读回，保留Android文件标签。尚未在Android导入该版本 |
+| [临时选择和还原](../boot/switch/runtime/cold-theme.sh) | Android通过Visor主题临时预选Ubuntu，两端开机均可撤销 | 在真实EFI副本上以Ubuntu和SukiSU Nova v3.0.0的BusyBox分别测试通过 |
+| [异常处理](../boot/switch/tests/test-cold.sh) | 已有启动请求、引导文件缺失、未知主题和写入中断 | 副本测试拒绝冲突，保留未知内容，能够清理已知暂存文件。卸载后FAT检查通过 |
+
+正常重启会关闭应用。判断自动往返是否成功，需要同时看到发起端读回目标、固件自动选择、目标系统完成启动以及菜单恢复。单次服务退出成功只说明服务完成了当次工作。检查入口和日志位置见[切换说明](../boot/switch/docs/cold.md)。
+
+## 2026-12-28 · 交替休眠
+
+### 独立存储和早期映射
+
+| 环境 | 结果 |
+| --- | --- |
+| Ubuntu实机 | `/var/lib/piano/hibernate/`有两个各16GiB的预留文件，权限0600。当前`resume`为`0:0`，只启用zram |
+| Android实机 | Space 1.2的A槽报告确认`/data/piano-switch/hyperos.img`已固定16GiB。两次查询均为241段，移动计数为0。尚未启用为交换区 |
+| 临时F2FS卷 | 513段的固定文件在卸载后按只读映射重建，加密卷解锁后511处样本均一致 |
+| 临时ext4卷 | 卸载后按3段重建，只读验证密文并识别交换区，拒绝损坏的验证树 |
+| 临时加密卷 | 两套独立LUKS2卷完成身份检查。并发读写在暂停期间等待，恢复原映射后继续，拒绝路径另行验证 |
+
+两个系统各自预留空间，尚未将任何实机文件启用为恢复卷。Ubuntu中的`hyperos.img`是早期双文件实验的预留空间，与Android内部的同名文件分开。测试输入、依赖和边界见[实验方法](../boot/switch/docs/tests.md)。
+
+### 原厂授权与Android内核
+
+[早期驱动检查](../boot/switch/docs/qtee.md)确认普通启动的依赖还涉及`qseecom_proxy`、`si_core_module`、`mem_object`和`smcinvoke_dlkm`。Recovery清单包含四项。A槽声明KeyMint V3，开机后能发现服务。尚未确认首次挂载`/data`前的原厂授权接口，也未验证恢复内核能重新取得本次启动有效的存储授权。
+
+[小米公开源码](../kernel/android/)为6.6.57。补入`hwid`后，七处调用者可编译，`mi_fp.o`部分链接成功。`hwid`的九个导出符号和`qcom_ice`的九个导出符号版本与A槽模块匹配。`ufshcd_qti_hba_init_crypto_capabilities`仍有版本差异，完整兼容性检查未通过。
+
+[休眠保护补丁](../boot/switch/docs/kernel.md)在小米源码上分别关闭和开启保护选项进行对象编译和部分链接。缺少可信授权驱动时，实验路径拒绝休眠。现有结果未覆盖原厂控制器恢复、并发设备访问和实机断电恢复。实验内核没有部署到平板。
+
+## 2026-12-28 · 存储演练
+
+Ubuntu根分区维持256GiB，缩容已暂停。192GiB方案仅在4KiB逻辑扇区的GPT副本上演练移动EFI与Ubuntu、归还64GiB给Android。文件系统练习使用单独的镜像。容量报告只反映采集时的状态，不能据此直接移动实机分区。[归档目录](../storage/)区分离线检查和会写入维护配置的安装工具。
+
+## 查阅提交历史
+
+PianoSwitch的22条原始提交通过`6f3a8c0`并入PianoCore。原项目最后一条提交是[30eec27](https://github.com/Qintsg/PianoCore/tree/30eec27a11679ce05a0c46a22ae53e742e8a2525)。并入前的文件路径从旧仓库根目录开始。以下命令分别列出原始历史、当前分支的集成记录和合并后的切换器改动。
+
+```sh
+git log --reverse --oneline 30eec27
+git log --first-parent --oneline 8eb77f9..main
+git log --oneline 6f3a8c0..main -- platform/boot/switch
+```

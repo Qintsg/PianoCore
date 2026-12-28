@@ -1038,5 +1038,5 @@ Follow item 7 of [CONTRIBUTING.en.md](../CONTRIBUTING.en.md#checklist-before-you
 `Fixes:` / `Link:` / `Reported-by:` and the restrictions on assistants adding human attestations.
 Record results using its
 [evidence requirements](../CONTRIBUTING.md#evidence).
-Public hardware status lives in the [README support matrix](../README.en.md#hardware-support)
+Public hardware status lives in the [upstream hardware support table](UBUNTU.en.md#hardware-support)
 and [STATUS.md](STATUS.md).

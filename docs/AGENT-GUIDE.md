@@ -947,4 +947,4 @@ python3 tools/check-piano-flash.py --torch 64 # 写入 torch 值、核对读回�
 提交归属、`Fixes:` / `Link:` / `Reported-by:` 和人工签署要求见
 [CONTRIBUTING.md](../CONTRIBUTING.md#提交前逐项核对) 第 7 条，其中也规定代理代签的限制。
 按同一文件的[证据要求](../CONTRIBUTING.md#evidence)记录结果。
-公开硬件状态维护在 [README 支持矩阵](../README.md#硬件支持) 和 [STATUS.md](STATUS.md)。
+公开硬件状态维护在 [上游硬件支持表](UBUNTU.md#硬件支持) 和 [STATUS.md](STATUS.md)。
