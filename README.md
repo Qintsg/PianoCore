@@ -4,10 +4,16 @@
 
 ## 检查条件
 
-- Android端用`bash package.sh`生成`private/PianoSwitch-Check.zip`。在SukiSU Nova导入后使用模块卡片的执行按钮。脚本只读检查恢复设备、持久化交换区和存储维护状态。
+- Android端在构建Visor后用`bash package.sh`生成`private/PianoSwitch.zip`。SukiSU Nova导入不会写EFI。包内的EFI文件仅用于比对。默认执行按钮只检查恢复条件。
 - Ubuntu端用`sudo bash ubuntu-check.sh`检查启动项、交换区和logind状态。返回2表示仍有阻碍。检测到等待中的进程时需要复查是否持续阻塞。
 
 两个系统分别需要可用的持久休眠介质和早期恢复路径。仅有zram或内核支持disk不足以保留会话。休眠后不得从另一个系统写入已休眠系统挂载的文件系统。调整分区、更新系统、切换内核之前，必须先正常恢复并结束所有待恢复会话。
+
+## 交替休眠实验
+
+`switch.sh`默认仅检查。实验路径要求两端各有独立的LUKS映射卷、稳定的早期解锁和恢复参数、足够的剩余交换空间及配套Visor。Android需要在[first stage init](https://android.googlesource.com/platform/system/core/+/android16-release/init/first_stage_init.cpp)尝试恢复之前建立映射。普通模块启动时已经错过这个时机。当前包不包含早期解锁程序，也不会创建恢复卷。
+
+只有两端分别通过实际休眠、恢复、解锁和外设测试后，才可由维护者在受保护的安装目录登记本机验证记录。模块不提供该记录。实验路径会登记一次性目标、卸载EFI、请求内核写盘后重启，并在恢复或休眠调用失败返回时尝试清理。该路径直接调用内核，缺少桌面休眠钩子及Android锁屏联动，异常断电后也可能残留请求。不得用于日常设备。详见[内核休眠注意事项](https://docs.kernel.org/power/swsusp.html)。
 
 ## 构建与测试
 
