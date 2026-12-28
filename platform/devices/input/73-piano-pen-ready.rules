@@ -1,0 +1,6 @@
+# 通知笔服务焦点触控笔Pro的蓝牙HID设备已登记，不改变设备权限。
+# 项目：小米平板8 Pro的Ubuntu桌面
+# 文件：73-piano-pen-ready.rules
+# 作者：Codex
+# 日期：2026-12-27
+SUBSYSTEM=="hid", KERNEL=="0005:0022:5081.*", TAG+="piano-pen"

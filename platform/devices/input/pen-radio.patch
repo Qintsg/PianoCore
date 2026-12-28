@@ -1,0 +1,113 @@
+# 小米平板8 Pro的Ubuntu桌面，pen-radio.patch，Codex，2026-12-27
+# 适用于上游8eb77f92的焦点触控笔Pro蓝牙服务。
+diff --git a/device/bluetooth/piano-pen-radio.py b/device/bluetooth/piano-pen-radio.py
+index bd68ad5..baba3b7 100755
+--- a/device/bluetooth/piano-pen-radio.py
++++ b/device/bluetooth/piano-pen-radio.py
+@@ -1,4 +1,6 @@
+ #!/usr/bin/env python3
+ # SPDX-License-Identifier: BSD-2-Clause-Patent
++# 小米平板8 Pro的Ubuntu桌面，piano-pen-radio.py，Codex，2026-12-27
++# 已配对的笔在充电座上返回无空闲槽位时，仅重建一次该笔的连接。
+ """Event-driven P81C radio initialization; no touch processing or polling."""
+ import argparse
+@@ -18,4 +20,9 @@ ADAPTER = 'org.bluez.Adapter1'
+ GATT = 'org.bluez.GattCharacteristic1'
+
++
++class NoRadioSlot(ValueError):
++    """笔的当前蓝牙连接已占满无线槽位。"""
++
++
+ def profile(path):
+     data = json.loads(path.read_text())
+@@ -53,5 +60,5 @@ def initialization(p, host, docked, active, now):
+         pen_id = reply[2:3]
+         if pen_id == b'\xff':
+-            raise ValueError('pen has no free radio slot')
++            raise NoRadioSlot('pen has no free radio slot')
+         parameters = (host + p['parameter_prefix'] + pen_id + p['timing'] +
+                       p[cycle] + p['intervals'] + p['parameter_tail'])
+@@ -76,4 +83,5 @@ class Session:
+         self.token = 0
+         self.closed = False
++        self.slots_full = False
+         self.initialized = False
+         self.desired = (None, None)
+@@ -107,4 +115,8 @@ class Session:
+             self.follow()
+             return
++        except NoRadioSlot:
++            self.slots_full = True
++            self.fail()
++            return
+         except (ValueError, IndexError):
+             self.fail()
+@@ -191,4 +203,5 @@ class Controller:
+         self.docked = None
+         self.dock_verified = False
++        self.renewed_on_dock = False
+         self.active = screen_on()
+         self.address = None
+@@ -214,5 +227,6 @@ class Controller:
+         self.bus.signal_subscribe('org.freedesktop.login1', 'org.freedesktop.login1.Manager',
+             'PrepareForSleep', '/org/freedesktop/login1', None, Gio.DBusSignalFlags.NONE, self.sleep_changed)
+-        self.monitor = pyudev.Monitor.from_netlink(pyudev.Context())
++        self.udev = pyudev.Context()
++        self.monitor = pyudev.Monitor.from_netlink(self.udev)
+         self.monitor.filter_by_tag('piano-pen')
+         self.monitor.start()
+@@ -300,4 +314,5 @@ class Controller:
+             if address is not None:
+                 if address != self.address:
++                    self.renewed_on_dock = False
+                     self.scanned = self.pair_attempted = self.connect_attempted = False
+                     self.failed_path = None
+@@ -308,4 +323,5 @@ class Controller:
+             self.docked = value
+             self.dock_verified = False
++            self.renewed_on_dock = False
+             self.scanned = self.pair_attempted = self.connect_attempted = False
+             self.failed_path = None
+@@ -441,4 +457,9 @@ class Controller:
+
+     def start_session(self, path, device):
++        # 初次配对时，BlueZ可能早于HID登记发出ServicesResolved。
++        # 由匹配的HID事件再次触发reconcile，无需轮询或固定延时。
++        if not any(item.properties.get('HID_UNIQ', '').upper() == self.address
++                   for item in self.udev.list_devices(subsystem='hid', sys_name='0005:0022:5081.*')):
++            return
+         chars = {items[GATT].get('UUID', '').lower(): name for name, items in self.objects.items()
+                  if name.startswith(path + '/') and GATT in items}
+@@ -451,8 +472,21 @@ class Controller:
+             return
+         self.session_path, self.notify_path = path, chars[FE12]
+-        def failed():
+-            print('pen-radio: initialization failed; waiting for a new connection or dock event', flush=True)
++        def failed() -> None:
++            """对当前笔座确认过的设备处理一次槽位耗尽。
++
++            :return: 蓝牙连接状态变化后由原有事件处理逻辑继续初始化。
++            """
+             self.failed_path = path
+             self.close_session()
++            if (session.slots_full and not self.renewed_on_dock and self.docked
++                    and self.dock_verified and device.get('Paired') and device.get('Bonded')
++                    and device.get('Address', '').upper() == self.address == magnetic_address()
++                    and path == self.target and not self.sleeping):
++                self.renewed_on_dock = True
++                self.connect_attempted = False
++                print('pen-radio: refreshing docked pen connection after slot exhaustion', flush=True)
++                self.call(path, DEVICE, 'Disconnect')
++                return
++            print('pen-radio: initialization failed; waiting for a new connection or dock event', flush=True)
+         def write(payload, complete):
+             self.call(chars[FE11], GATT, 'WriteValue', self.GLib.Variant('(aya{sv})',
+@@ -503,5 +537,6 @@ class Controller:
+                 self.pair_attempted = True
+                 self.call(self.target, DEVICE, 'Pair', timeout=35000)
+-        elif self.target and device.get('Paired') and not self.connect_attempted:
++        elif (self.target and device.get('Paired') and not device.get('Connected')
++              and not self.connect_attempted):
+             self.connect_attempted = True
+             self.call(self.target, DEVICE, 'Connect', timeout=30000)
