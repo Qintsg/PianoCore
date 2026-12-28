@@ -41,10 +41,10 @@ install -m 0755 reserve-run.sh "$temp/"
 cat > "$temp/module.prop" <<'EOF'
 id=piano_switch_space
 name=PianoSwitch Space 16GiB
-version=1.1
-versionCode=2
+version=1.2
+versionCode=3
 author=Qintsg
 description=导入即预留16GiB，重复导入只检查，卸载模块保留文件。无开机任务。
 EOF
 (cd "$temp" && zip -Xq space.zip customize.sh reserve-run.sh reserve-android module.prop LICENSE skip_mount)
-mv "$temp/space.zip" private/PianoSwitch-Space-16GiB-v1.1.zip
+mv "$temp/space.zip" private/PianoSwitch-Space-16GiB-v1.2.zip
