@@ -2,6 +2,8 @@
 
 本目录补齐`piano-w-oss`构建时缺少的硬件标识接口。休眠流程和UFS控制器改动在[切换器内核目录](../../boot/switch/kernel/)，Ubuntu使用[上游内核记录](../../../kernel/source.json)。本目录的构建不安装内核，也不生成可刷写镜像。
 
+[通用内核与原厂模块](gki.md)记录另一项实验。它保留同槽原厂UFS模块，使用公开6.6.118源码核对模块依赖、结构布局和休眠保护逻辑。
+
 ## 硬件标识
 
 [小米公开的piano分支](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71)在`drivers/misc/Kconfig`引用`drivers/misc/hwid/Kconfig`，同时将整个子目录列入`.gitignore`。`vendor/sun_perf.config`把`CONFIG_MI_HARDWARE_ID`设为模块。[hwid](hwid/)按这份源码中各调用者的声明和本机A槽`hwid.ko`的公开接口重新实现。四个模块参数只读，不生成设备序列号。
@@ -50,4 +52,4 @@ bash check-build.sh "$KERNEL_SRC" "$STOCK_MODULES"
 | `qcom_ice` | 9个导出符号版本一致 |
 | `ufshcd_qti_hba_init_crypto_capabilities` | 原厂`0xb8fafb01`，使用pahole的本地构建为`0xf0dc2f2c`。完整兼容性检查返回失败 |
 
-UFS符号涉及`struct ufs_hba`及它引用的类型。没有证明两套模块可以混用。请保留内核的版本检查，不要把本目录的产物装进原厂系统。原厂授权和恢复条件见[内核隔离说明](../../boot/switch/docs/kernel.md)。
+UFS符号涉及`struct ufs_hba`及它引用的类型。用LLVM 18和21复核时，本地导出均为`0xf0dc2f2c`。本机的原厂模块包含独立的主机分配、控制器启动和内联加密实现。保留整组原厂模块和内核版本检查，不要把本目录的模块装进原厂系统。原厂授权和恢复条件见[内核隔离说明](../../boot/switch/docs/kernel.md)。

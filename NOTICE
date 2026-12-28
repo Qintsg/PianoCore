@@ -540,6 +540,10 @@ navigation and links to the downstream installation and switching notes.
   target IO-ZetZor/Visor-BootManager 71a05b5945e37903cfeeaf69c76220fdf5861ac9.
   Visor material retains BSD-2-Clause, see uefi/Visor-LICENSE.txt there.
   Linux patches use GPL-2.0-only. Android init changes retain Apache-2.0.
+  guarded-resume.patch targets Android 17 AOSP system/core at
+  545d2487e38192a2ce25040897ced877cf6b4f53. Its two source files are
+  https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/init/first_stage_init.cpp
+  https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/init/first_stage_mount_android.cpp
 - platform/virtualization/gunyah: Qintsg's Piano handoff code and a matching
   AArch64 EFI application. GNU-EFI 4.0.0, musl 1.2.5 and libfdt 1.7.2
   notices are in the adjacent licenses directory. PianoLog.h comes from
@@ -555,9 +559,14 @@ navigation and links to the downstream installation and switching notes.
 - platform/kernel/android: Qintsg's GPL-2.0-only hwid implementation for
   MiCode/Xiaomi_Kernel_OpenSource 45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71.
   The host libbpf patch retains the upstream LGPL-2.1 OR BSD-2-Clause
-  licensing. The two sleep patches in platform/boot/switch/kernel target
-  this source. No proprietary kernel modules or private device reports are
-  included. Additional build inputs are listed in the Android kernel guide.
+  licensing. The two GPL-2.0-only patches in platform/boot/switch/kernel
+  target MiCode and Android Common Kernel 6.6. Patch context comes from
+  https://android.googlesource.com/kernel/common/+/5650aac9411fe9b3462b10d9f038054e94f86cbe
+  The second build target is Android Common Kernel at
+  https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5
+  The offline tools are MIT. External inputs are pinned in
+  platform/kernel/android/gki.md. No proprietary modules, trusted
+  applications, signing material or local device reports are included.
 - platform/devices/input: pen-radio.patch targets the BSD-2-Clause-Patent
   program device/bluetooth/piano-pen-radio.py from yzddmr6/xiaomipad-8pro-mainline
   8eb77f92db53d23fa167d561a4bda751da9ff304. The reconnect logic was informed

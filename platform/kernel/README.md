@@ -14,4 +14,4 @@ BUILD_MODULES=1 KERNEL_SOURCE="$KERNEL_SOURCE" OUT_DIR="$PWD/out/kernel-release"
 
 ## Android原厂内核
 
-[Android实验目录](android/)提供小米公开源码缺少的`hwid`接口和兼容性检查。休眠保护补丁与[切换流程](../boot/switch/docs/kernel.md)一起维护。正常重启切换使用既有内核，不依赖这些补丁。
+[Android实验目录](android/)提供小米公开源码缺少的`hwid`接口和兼容性检查。[GKI实验](android/gki.md)从两槽启动内核和原厂模块核对UFS主机、QTEE依赖与结构布局。休眠保护补丁与[切换流程](../boot/switch/docs/kernel.md)一起维护。正常重启切换使用既有内核，不依赖这些补丁。

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 项目 PianoSwitch
+# 项目 PianoCore
 # 文件 test-pm-build.sh
 # 作者 Codex
 # 日期 2026-12-28
@@ -30,27 +30,52 @@ for setting in disable enable; do
     fi
     build drivers/ufs/core/ufshcd.o drivers/ufs/core/ufshcd-crypto.o \
           kernel/power/hibernate.o kernel/power/swap.o kernel/power/snapshot.o \
-          drivers/md/dm.o drivers/md/dm-default-key.o drivers/base/power/main.o
+          drivers/md/dm.o drivers/md/dm-default-key.o drivers/base/power/main.o \
+          drivers/scsi/hosts.o drivers/android/vendor_hooks.o kernel/tracepoint.o
     obj=$out/kernel/power/hibernate.o
     ufs=$out/drivers/ufs/core/ufshcd.o
     llvm-nm "$ufs" > "$out/ufs-symbols"
     llvm-nm "$obj" > "$out/symbols"
+    llvm-nm "$out/kernel/power/swap.o" > "$out/swap-symbols"
+    llvm-nm "$out/drivers/md/dm.o" > "$out/dm-symbols"
     if [[ $setting == enable ]]; then
         grep -wq piano_sleep_register "$out/symbols"
-        for fn in dm_get_md dm_piano_pause dm_piano_release dm_put; do
+        grep -Eq ' T piano_uncertain_header$' "$out/symbols"
+        grep -Eq ' U piano_uncertain_header$' "$out/swap-symbols"
+        grep -Eq ' U blkdev_issue_flush$' "$out/swap-symbols"
+        grep -Eq ' t piano_resume_store$' "$out/symbols"
+        if grep -Eq ' t resume_store$' "$out/symbols"; then exit 1; fi
+        grep -Eq ' t piano_ufs_reprogram$' "$out/symbols"
+        required=(dm_get_md dm_piano_pause dm_piano_idle dm_piano_release dm_put scsi_host_put
+                  ufshcd_piano_owner ufshcd_piano_link_off android_rvh_probe_register
+                  __tracepoint_android_rvh_ufs_reprogram_all_keys)
+        for fn in "${required[@]}"; do
             grep -Eq " U $fn$" "$out/symbols"
         done
-        for fn in piano_sleep_ufs_begin piano_sleep_ufs_authorize piano_sleep_ufs_end; do
+        hooks=(piano_sleep_ufs_begin piano_sleep_ufs_end)
+        for fn in "${hooks[@]}"; do
             grep -Eq " U $fn$" "$out/ufs-symbols"
             grep -Eq " T $fn$" "$out/symbols"
         done
         grep -q 'android_rvh_ufs_reprogram_all_keys' "$out/ufs-symbols"
-        ld.lld -r "$obj" "$ufs" "$out/drivers/ufs/core/ufshcd-crypto.o" "$out/drivers/md/dm.o" -o "$out/guard.o"
+        grep -Eq ' T ufshcd_piano_owner$' "$out/ufs-symbols"
+        ld.lld -r "$obj" "$out/kernel/power/swap.o" "$ufs" "$out/drivers/ufs/core/ufshcd-crypto.o" \
+            "$out/drivers/md/dm.o" "$out/drivers/scsi/hosts.o" "$out/kernel/tracepoint.o" \
+            "$out/drivers/android/vendor_hooks.o" -o "$out/guard.o"
         llvm-nm --undefined-only "$out/guard.o" > "$out/unresolved"
-        if grep -Eq ' U (dm_(get_md|piano_pause|piano_release|put)|piano_sleep_ufs_.*|ufshcd_crypto_enable)$' "$out/unresolved"; then exit 1; fi
+        for fn in "${required[@]}" "${hooks[@]}" piano_uncertain_header ufshcd_crypto_enable \
+                  __traceiter_android_rvh_ufs_reprogram_all_keys; do
+            if grep -Eq " U $fn$" "$out/unresolved"; then
+                echo "部分链接缺少 $fn" >&2
+                exit 1
+            fi
+        done
         llvm-objdump -dr --disassemble-symbols=hibernation_available "$obj"
-    elif grep -q piano_ "$out/symbols" "$out/ufs-symbols"; then
-        exit 1
+    else
+        grep -Eq ' t resume_store$' "$out/symbols"
+        if grep -q piano_ "$out/symbols" "$out/swap-symbols" "$out/ufs-symbols" "$out/dm-symbols"; then
+            exit 1
+        fi
     fi
     echo "PIANO_SLEEP_GUARD $setting 编译和符号检查通过"
 done

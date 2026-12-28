@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+# 项目 PianoCore
+# 文件 guarded-resume.patch
+# 作者 Codex
+# 日期 2026-12-28
+# 在Android 17创建设备节点后、首次挂载前提交受保护的恢复请求。
+--- a/init/first_stage_init.cpp
++++ b/init/first_stage_init.cpp
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include "first_stage_init.h"
++#include "piano_resume.h"
+ 
+ #include <dirent.h>
+ #include <fcntl.h>
+@@ -469,7 +470,22 @@
+                   << module_elapse_time.count() << " ms";
+     }
+ 
+-    MaybeResumeFromHibernation(bootconfig);
++    // 只有专用内核与受信任的早期环境可以处理恢复请求。
++    const auto piano_policy = piano::GetBootPolicy(
++            ForceNormalBoot(cmdline, bootconfig) ? "/first_stage_ramdisk/piano" : "/piano");
++    if (piano_policy == piano::BootPolicy::Invalid) LOG(FATAL) << "Incomplete Piano resume setup";
++    const bool piano_boot = piano_policy == piano::BootPolicy::Guarded;
++    if (piano_boot) {
++        std::string conflict;
++        android::fs_mgr::GetBootconfigFromString(
++                bootconfig, "androidboot.hibernation_resume_device", &conflict);
++        if (IsMicrodroid() || !conflict.empty() || boot_mode != BootMode::NORMAL_MODE ||
++            want_console != FirstStageConsoleParam::DISABLED) {
++            LOG(FATAL) << "Invalid Piano resume policy";
++        }
++    } else {
++        MaybeResumeFromHibernation(bootconfig);
++    }
+ 
+     std::unique_ptr<FirstStageMount> fsm;
+ 
+@@ -533,6 +549,7 @@
+     }
+ 
+     if (IsRecoveryMode()) {
++        if (piano_boot) LOG(FATAL) << "Piano resume requires normal boot";
+         LOG(INFO) << "First stage mount skipped (recovery mode)";
+     } else {
+         if (!fsm) {
+--- a/init/first_stage_mount_android.cpp
++++ b/init/first_stage_mount_android.cpp
+@@ -22,6 +22,7 @@
+ #include <fs_mgr_overlayfs.h>
+ #include <libfiemap/image_manager.h>
+ #include <libgsi/libgsi.h>
++#include "piano_device.h"
+ #include "snapuserd_transition.h"
+ #include "util.h"
+ 
+@@ -95,6 +96,11 @@
+         return false;
+     }
+ 
++    // 在首次挂载或检查/metadata之前，通过本次启动的映射名创建设备节点。
++    if (!piano::ResumeBeforeMetadata(block_dev_init_)) {
++        LOG(FATAL) << "Piano resume authorization failed before metadata mount";
++    }
++
+     // Mount /metadata before creating logical partitions, since we need to
+     // know whether a snapshot merge is in progress.
+     auto metadata_partition = std::find_if(fstab_.begin(), fstab_.end(), [](const auto& entry) {

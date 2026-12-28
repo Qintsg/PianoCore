@@ -1,51 +1,69 @@
-# Android内核与跨启动授权
+# Android休眠如何保护数据卷
 
-从`platform/boot/switch`目录执行文中的构建命令。相关工具和固件检查见[早期解锁与原厂授权](qtee.md)。
+[早期解锁检查](qtee.md)还没有确认这台平板的量产固件能签发和消费跨启动授权。目前保持交替休眠关闭。[内核补丁](../kernel/)和[Android 17入口](../android/early/guarded-resume.patch)仅供离线构建。SukiSU包不安装内核、修改启动镜像或创建授权。
 
-## 小米公开源码与A槽模块
+## 冷启动时先判断能否挂载
 
-小米为平板8 Pro公开了[piano-w-oss](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71)。[qseecom_proxy.c](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/misc/qseecom_proxy.c)把请求交给注册的驱动。A槽vendor ramdisk内，smcinvoke_dlkm.ko引用provide_qseecom_kernel_fun_ops，qseecom_proxy.ko导出该符号。公开的[QTEE通信说明](https://docs.kernel.org/next/tee/qtee.html)介绍对象和调用方式。尚未确认休眠可信应用的接口定义、授权策略或跨启动生命周期。
+[Android 17的init](https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/init/first_stage_init.cpp)在首次挂载前处理恢复设备。[派生类的设备初始化](https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/init/first_stage_mount_android.cpp#93)已会挂载`/metadata`，所以补丁在它进入挂载分支前提交请求。[通用内核](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/hibernate.c)的`swsusp_check`会在`PM_RESTORE_PREPARE`之前检查休眠签名，[交换区代码](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/swap.c)可能写回卷头。等待通知回调再认证已经太晚。
 
-需要小米或高通提供与当前固件匹配的服务标识、公开客户端头文件、调用版本和错误语义，以及以下保证。
+`android-pm-guard.patch`启用`CONFIG_PIANO_SLEEP_GUARD`后，内核关闭自动恢复和用户空间快照设备。`/sys/power/resume`只允许读回设备号。专用入口`/sys/power/piano_resume`接受系统PID 1提交的块设备绝对路径。内核自行解析设备，不接受用户空间传来的授权结论。
 
-- 哪些受信任的启动阶段能在不挂载/data和/metadata、不依赖普通用户进程时使用该服务。
-- 如何让安全固件对镜像完成、身份、单次使用、取消和断电作出可验证的判断。不得把上一轮启动的临时封装或内存标志作为本轮授权。
-- 如何在恢复内核首次放行前确认所有活跃存储密钥都已重新授权，以及哪些失败必须由独立于数据卷的故障处理程序接管。
+1. 在系统休眠锁内核对零偏移、空恢复设备及本次启动的尝试次数。`get_host`须从已验证的卷映射找到唯一主机并持有引用。主机必须与本内核实际观察到的UFS调用一致。
+2. `authenticate`先验证启动身份、映射、卷、镜像和单次使用条件。只有明确的`PIANO_IMAGE_EMPTY`允许本次启动继续。`PIANO_IMAGE_PENDING`进入内核恢复流程，成功时会回到原内核。状态未知、认证超时或恢复调用返回都按失败处理。
+3. 失败时用`abort_restore`撤销本次尝试，不能将待恢复镜像改判为空卷。撤销必须幂等。已改写卷头时不能承诺可重试。撤销失败必须进入不可返回的`quarantine`。
+4. 只有已认证空卷才会返回到[受保护的init入口](../src/piano_resume.h)复查设备号、LUKS标识及普通交换区签名。`/dev/.piano-resume`仅记录设备号供后续预检。任何软件标记都不能代替安全固件签发的授权。
 
-### Android内核休眠隔离补丁
+实验内核只允许在初始化阶段用`piano_sleep_register`登记一份内建驱动的回调。内核复制这份表，初始化后只读，注册函数不向模块导出。没有驱动时不注册UFS监听，`hibernation_available()`返回假。含受保护入口的init在这种组合下无法完成启动，禁止刷入日常设备。
 
-`kernel/android-pm-guard.patch`与`kernel/android-ufs-guard.patch`按GPL-2.0-only提供，仅供内核开发。基于[Android 6.6休眠流程](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/kernel/power/hibernate.c)。目前没有可信固件驱动实现，打开CONFIG_PIANO_SLEEP_GUARD会关闭设备的休眠能力。此补丁没有加入SukiSU安装包。不要将实验内核刷入设备。
+## 写入镜像和重新放行的条件
 
-启用时要求Device Mapper内建，禁用用户空间快照设备和内核自动恢复。仅接受显式设备、零偏移和重启模式。厂商驱动须在内核初始化期间注册长期有效的只读piano_sleep_ops。注册入口不导出给模块。未注册时hibernation_available返回假。授权过程不接受用户空间写入的成功标志。
-
-| 时机 | 内核动作 | 厂商驱动需要保证的条件 |
+| 阶段 | 内核操作 | 可信驱动须提供的证据 |
 | --- | --- | --- |
-| 冻结用户进程前 | select_data定位隔离层，prepare完成需要用户空间参与的准备 | 保证镜像与隔离层无循环依赖，事先准备独立看门狗。准备失败须自行清理 |
-| 冻结可冻结线程后、dpm_prepare前 | dm_piano_pause检查专用linear层并阻止请求，validate复核事务 | 只检查已准备的状态，不等待Binder、vold、普通文件系统或受保护设备 |
-| 写完镜像后 | seal提交本次镜像的认证信息，保持数据卷暂停 | 授权绑定本机、启动版本、卷身份、镜像内容和防重放计数。只接受完整落盘的镜像 |
-| 新启动内核收到恢复请求时 | authenticate先于swsusp_check，错误向sysfs调用者返回 | 在首次挂载前验证镜像，防止检查后内容被替换。引导端必须在失败时停止后续挂载 |
-| 恢复内核重启UFS控制器前 | `authorize_ufs`检查本次授权，调用`android_rvh_ufs_reprogram_all_keys` | 回调必须明确返回成功，旧会话的封装不能用于本次启动 |
-| 恢复内核完成设备恢复、解冻进程前 | 检查恢复错误及三类设备恢复失败计数，调用refresh，成功才dm_piano_release | 从可信端核对本次启动并消费授权，更新元数据、文件加密对象及硬件槽，不能信任镜像中的旧授权 |
-| 原内核取消休眠 | cancel撤销未完成事务后恢复原表 | 只允许原会话回退。无法撤销、提交失败或恢复失败时，quarantine必须保持隔离并转入不可返回的故障处理 |
+| 冻结用户进程前 | 只接受重启模式，拒绝电源测试模式。`select_data`定位隔离层，`prepare`准备本轮授权 | 所有受保护请求都经过该层，镜像与授权服务可独立访问，已有独立看门狗 |
+| 冻结线程后、设备冻结前 | `dm_piano_pause`阻止新请求，`validate`复查事务 | 不等待Binder、vold或已暂停的卷 |
+| 设备冻结后、建立快照前 | `piano_check_frozen`检查恢复所需的主机重置条件。发生唤醒或验证失败时保留中止原因，取消本次休眠 | 内建主机要确认链路关闭且主机和设备逻辑单元均未进入运行时暂停。原厂主机必须提供`vendor_link_off`，只检查冻结状态，不访问设备 |
+| 原内核重新启用设备后、写入镜像前 | 在`PMSG_THAW`路径核对`failed_resume`、`failed_resume_early`和`failed_resume_noirq` | 任一计数增加都取消本次写入，撤销时须确认原存储会话仍然可用 |
+| 镜像写完后 | `seal`提交认证信息，保持数据卷暂停 | 仅接受完整落盘的镜像，绑定本机、启动版本、卷身份、镜像内容和防重放计数 |
+| 恢复镜像返回后 | 在`syscore_resume`前开始跟踪主机，受限钩子按顺序执行`authorize_ufs`和`reprogram_ufs` | 在恢复内核内重新取得本次有效的授权，逐个核对硬件槽，不能复用上次启动的临时封装 |
+| 设备恢复结束、解冻进程前 | 核对设备恢复错误、三类失败计数、主机与回调状态，再执行`refresh` | 独立确认控制器、元数据加密、所有文件密钥对象及硬件槽都可用，消费票据后才允许`dm_piano_release` |
+| 原内核放弃休眠 | `cancel`撤销本轮事务，包括准备阶段只完成了一部分的情况 | 撤销和放行均需成功。无法撤销、提交失败或恢复验证失败时保持隔离并进入`quarantine` |
 
-跨启动的授权状态必须由安全固件管理。新内核中普通内存里的验证结果会被休眠镜像覆盖。KeyMint的[earlyBootEnded](https://android.googlesource.com/platform/hardware/interfaces/+/refs/heads/main/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl)限制早期密钥使用时段。[Resume-on-Reboot](https://source.android.com/docs/core/ota/resume-on-reboot)用于更新重启后的用户数据解锁。两者均未提供本项目需要的镜像授权和恢复内核密钥更新协议。仍需厂商提供支持此流程的可信应用和调用规范。
+新启动内核写入普通内存的状态会被恢复镜像覆盖。两个内核必须分别向同一个可信服务证明身份。主机指针只在所属内核内比较。授权和状态核对需覆盖断电、重放、OTA换槽、用户身份变化和镜像被替换，可靠计数与密钥都不能放进EFI变量、启动参数、普通文件或恢复镜像。
 
-## 等待和失败处理
+## 何时可以提交镜像
 
-隔离层只接受单段、按bio提交的linear映射。数据卷与镜像设备编号不同仍可能共用底层路径，厂商驱动必须核实完整拓扑。原厂/data映射不能直接替代隔离层。
+[内核的交换区写入路径](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/swap.c#497)分开写入正文、映射表和卷头。实验保护要求完成所有批量请求，同步写完最后一页映射表，再读取并检查交换区签名。前面任何一步失败，都不能发布休眠卷头或调用`seal`。
 
-暂停与放行使用mutex_trylock。锁冲突、内部暂停、未完成请求或繁忙工作项会拒绝本次暂停。SRCU同步的轮询期限为1秒，超时撤销阻塞。该期限仅限轮询，不保证整个休眠流程在1秒内返回。保护期间拒绝普通dm_resume和dm_swap_table。冻结后的验证、提交和密钥刷新限制内存回收发起的I/O。该限制无法阻止驱动主动读写。
+[6.6.118的Device Mapper](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/md/dm.c#962)会拆开带数据的预刷新。预刷新完成时，即使收到错误，它也可能将数据部分重新入队。写入和重置卷头都先用[blkdev_issue_flush](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/block/blk-flush.c#477)单独刷新缓存。刷新失败时不提交卷头。成功后再以[REQ_FUA](https://docs.kernel.org/block/writeback_cache_control.html)写入，等待数据持久化。
 
-若设备恢复回调同步读取暂停卷，线程仍可能等待。原厂配置未开启DPM_WATCHDOG。测试前需要厂商确认可独立运行的看门狗、故障隔离路径及授权超时语义。目前没有可供实机使用的驱动，未验证内核恢复回调、页缓存和硬件密钥更新。
+写入休眠标记时若设备返回错误，卷头可能已经改变。此时直接进入`quarantine`，保持原交换区页和数据卷隔离。恢复请求通过认证后，内核以读写方式打开镜像设备。设备只读、设置块大小失败、原交换区签名或硬件标识不符时，禁止重置卷头。重置失败时撤销本次恢复授权，不能继续挂载。读取压缩镜像时，即使后续请求提交失败，也要等在途预读结束再释放缓冲区。
 
-## 恢复内核的UFS状态
+这些条件仍需在实际映射和控制器上验证。设备报告的持久化结果、硬件掉电行为和可信端镜像认证各自需要独立证据。
 
-恢复镜像返回后，在`syscore_resume`前将控制器状态置为等待。只有第一次受保护的初始化能进入授权流程。授权、受限钩子和主机控制器初始化全部完成后，状态才能进入就绪。漏报、重复、并发和错误返回都会阻止放行。完成设备恢复后再调用`refresh`核对本次授权，成功后才能释放暂停的映射。
+## 为什么要区分两套UFS核心
 
-原厂钩子只返回重编程状态，不能单独证明可信固件已经重新授权。实验路径要求内建驱动提供`authorize_ufs`并在`refresh`时复核。缺少这套接口时保持休眠不可用。普通启动继续使用内核原有初始化逻辑。
+[6.6内核的UFS恢复](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/ufs/core/ufshcd.c)包含主机和设备逻辑单元两条路径。A、B槽的[模块检查](../tools/audit-ufs-hook.py)确认原厂`ufs_qcom`有自己的主机模板和UFS核心。普通Hibern8唤醒成功可以跳过主机重置，链路关闭的分支才进入`ufshcd_reset_and_restore`。只在通用内核的`ufshcd_hba_enable`前后增加检查，无法约束原厂模块里的同名函数。
 
-## 离线验证
+`android-ufs-guard.patch`使用SCSI主机模板区分归属。对原厂主机只比较标准SCSI接口提供的私有区地址，内部字段由匹配版本的厂商驱动解释。实际分配尺寸和成员偏移见[布局检查](../../../kernel/android/gki.md)。内建主机还要核对硬件封装能力、槽位及控制器启用结果。
 
-参照[小米内核构建记录](../../../kernel/android/README.md)准备源码副本，按顺序应用两个补丁。`tests/test-pm-build.sh`分别关闭和开启保护选项，使用本机A槽内核配置编译休眠、快照、交换区、设备电源管理、Device Mapper和UFS对象，检查部分链接及缺少授权驱动时的条件分支。
+[受限钩子](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/include/trace/hooks/ufshcd.h)在[这份内核](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/tracepoint.c)中允许第二个监听者。保护路径只接受本驱动独占监听。普通启动仅观察主机，保留原厂返回值。恢复时检查主机、调用顺序、监听者和原始状态`-EOPNOTSUPP`。重复、并发、缺失或不明来源的回调都不能完成恢复。
 
-小米6.6.57源码的两组对象编译及部分链接已通过。较早的[Android 6.6.111通用内核](https://github.com/aosp-mirror/kernel_common/tree/e148935a1d484f8a9a0742acbb22ca966f8067df)测试仅覆盖第一份休眠隔离补丁。当前仍有一个UFS导出符号版本与原厂不同。尚未完成完整内核链接、设备驱动恢复时序或实机休眠恢复验证。
+原厂回调返回其他错误也可能继续启用控制器。故障必须在回调内转入不可返回的隔离处理，不能只设置错误码。内建核心会继续检查控制器初始化的前后通知和最终状态。对原厂核心，收到回调只证明执行过这一步，仍须由`refresh`独立核对硬件结果。
+
+## 隔离层与等待
+
+只允许专用的单段、按bio提交的linear设备。设备号不同仍可能共用底层路径，厂商驱动必须验证整条映射。原厂`/data`映射不能直接当作隔离层。
+
+暂停与放行使用`mutex_trylock`。锁冲突、内部暂停、未完成请求和繁忙工作项都会阻止快照。SRCU同步与冻结内核线程共用[内核冻结时限](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/process.c#28)，按`try_to_freeze_tasks`的退避间隔检查进度。一旦开始阻止新请求，遇到超时、唤醒或排队请求都要保持暂停。唤醒检查位于暂停调用前后。只有可信驱动确认撤销成功且原存储会话仍有效，原内核才能恢复读写。保护期间拒绝普通`dm_resume`和`dm_swap_table`。
+
+[dm_wq_work](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/md/dm.c#2609)在映射暂停时直接退出。即便工作项空闲，`deferred`里也可能有请求。[块设备请求持有密钥引用](qtee.md#恢复后第一次读写会用到哪些密钥)。因此内核在暂停后、关闭其他CPU和中断后、写入镜像前、恢复授权前和放行前检查未完成请求、延迟队列与重新排队的请求。读取两个队列时尝试取得`deferred_lock`，有冲突就停止。恢复放行时在同一把锁内复查队列并解除暂停。原内核撤销事务后可以用原会话继续排队的请求。
+
+提交线程可能在检查暂停标志前被抢占，也可能在确认暂停后等不到队列锁。内核在提交入口记录本设备的恢复次数，取得映射后再与暂停标志一起读取。需要排队时，在队列锁内再核对一次。跨过恢复放行时刻的旧请求返回I/O错误。已在处理的带数据刷新请求要先将数据部分入队，才能减少在途请求数。
+
+两套64位源码的[映射设备标志](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/md/dm-core.h#150)使用第0至10位。实验补丁用第11位标记隔离，高32位记录该设备的恢复次数。放行时在队列锁内用一次原子操作递增计数并解除暂停。标志发生并发变化或计数即将溢出时保持隔离。原内核取消休眠时计数不变。该计数只在当前内核同步请求，可信服务另行负责防重放。更新源码时须重新确认标志位的用途。
+
+冻结时限只覆盖冻结线程与等待SRCU的阶段。它无法限制驱动自己的I/O或识别还没提交到隔离层的请求。原厂配置没有启用`DPM_WATCHDOG`。厂商驱动仍须证明看门狗、授权服务和故障处理路径都不依赖暂停卷，并验证并发、异常掉电和设备恢复失败时的行为。
+
+## 复现离线检查
+
+按[小米内核构建记录](../../../kernel/android/README.md)或[通用内核构建记录](../../../kernel/android/gki.md)准备源码，依次应用两个补丁。从`platform/boot/switch`运行`bash tests/test-pm-build.sh "$KERNEL_SRC" "$PIANO_CONFIG"`。用实际启动配置分别开启和关闭保护，编译休眠、交换区、设备电源管理、Device Mapper、SCSI、UFS和Android钩子，部分链接并检查符号。编译与模块布局检查无法验证可信服务、控制器时序或设备实际恢复。

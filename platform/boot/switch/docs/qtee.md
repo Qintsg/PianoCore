@@ -4,13 +4,27 @@
 
 ## 两套恢复卷与早期启动
 
-两套系统各自需要一块启动时能独立访问的加密块设备。Ubuntu使用`/dev/mapper/piano-ubuntu`。HyperOS早期程序需要创建名为`piano-hyperos`的映射并发布块设备节点。识别程序扫描`/dev/block/dm-*`，根据设备号读取sysfs中的映射名称，找不到唯一匹配时停止。每个卷使用独立密钥、LUKS2 UUID、交换区UUID和系统标签。禁止通过另一套系统挂载休眠中的ext4或F2FS，也不能把普通文件的物理区段交给另一系统直接写入。两边即使都看得见同一个文件，也无法保证分配位置、缓存和恢复状态一致。
+两套系统各自需要一块启动时能独立访问的加密块设备。Ubuntu使用`/dev/mapper/piano-ubuntu`。HyperOS需要在首次挂载前创建名为`piano-hyperos`的映射，再由init发布块设备节点。识别程序扫描`/dev/block/dm-*`，根据设备号读取sysfs中的映射名称，找不到唯一匹配时停止。每个卷使用独立密钥、LUKS2 UUID、交换区UUID和系统标签。禁止通过另一套系统挂载休眠中的ext4或F2FS，也不能把普通文件的物理区段交给另一系统直接写入。两边即使都看得见同一个文件，也无法保证分配位置、缓存和恢复状态一致。
 
 Ubuntu使用dracut和systemd。早期解锁必须先创建目标映射，内核参数中的`resume=/dev/mapper/piano-ubuntu`指向该映射。切换前同时检查活动交换区、映射和内核实际恢复设备。Android使用单独的早期启动路径。
 
-`android/early/first-stage.patch`基于AOSP android16-release的system/core。含/piano的实验构建仅在普通启动时进行只读检查。要求内核未提供disk且恢复设备为0:0。首次挂载前由`src/piano_probe.h`调用`resolve`检查映射身份和libblkid签名，仅接受普通交换区。遇到S1SUSPEND或未知签名会终止本次init流程，可能触发设备重启。实验路径不写/sys/power/resume，不生成/dev/.piano-resume。缺少/piano时沿用AOSP行为。此保护只覆盖实验分支，不能隔离其他引导入口或恢复后内核的读写。
+Android 16和17的两份补丁都要求可信的早期环境在调用前完成UFS设备发现、密钥获取和映射创建，并提供`/piano/resolve`、`/piano/luks.uuid`和`/piano/swap.uuid`。两个标识文件各含36个字符的UUID，不能带换行。启用`ForceNormalBoot`时，`/piano`须位于切换根目录后的ramdisk内。不得同时配置原生静态恢复设备参数。标识检查无法验证镜像完整性，实际使用还需要防篡改和防重放机制。项目尚未提供设备端解锁、密钥托管和镜像认证。缺少这些条件时启用补丁可能导致无法开机。两份补丁仅供离线研究，尚未在原厂Android编译或启动。ZIP不含早期启动补丁。
 
-补丁要求受信任的早期环境在调用前完成UFS设备发现、密钥获取和映射创建，并提供`/piano/resolve`、`/piano/luks.uuid`和`/piano/swap.uuid`。两个文件分别只含36个字符的UUID，不能带换行。不得同时配置原生静态恢复设备参数。标识检查无法验证镜像完整性，实际使用还需要防篡改和防重放机制。项目尚未提供设备端解锁、密钥托管和镜像认证。缺少这些条件时启用补丁可能导致无法开机。补丁仅供离线研究，尚未在原厂Android编译或启动。ZIP不含早期启动补丁。
+### Android 17的受保护入口
+
+[guarded-resume.patch](../android/early/guarded-resume.patch)针对[Android 17的init](https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/init/first_stage_init.cpp)，与下面的Android 16只读补丁分开使用。它要求配套的[内核保护](kernel.md)、可信的ramdisk和已经认证重建的`piano-hyperos`映射。还需将`src/piano_probe.h`、`src/piano_resume.h`和`src/piano_device.h`放入同一份`init/`源码目录。恢复入口本身不建立映射，也不签发授权。
+
+普通启动加载模块后，若检测到专用内核入口或实验配置，必须两者同时存在。Android的`androidboot.hibernation_resume_device`非空、启用早期调试控制台、充电模式或Recovery模式时会终止这条实验路径。受保护内核跳过`resume=`的自动设备查找，实际目标由PID 1提交。内核和配置均未启用时，保留AOSP默认流程。切换根目录后，重新检查配置和专用内核入口。
+
+[Android 17的设备初始化](https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/init/first_stage_mount_android.cpp#93)会在`DoCreateDevices`内挂载`/metadata`，再处理逻辑分区。A、B两槽的fstab都将这个F2FS卷标为`first_stage_mount`。因此检查必须在基类创建设备之后、派生类调用`MountPartition`之前完成。不能等到`DoFirstStageMount`才发起恢复。
+
+补丁通过[libdm](https://android.googlesource.com/platform/system/fs/fs_mgr/+/157112fcbaa00b6e84c63146cfde249c56cd652c/libdm/dm.cpp#495)确认`piano-hyperos`映射处于活动状态，再按本次启动的设备号调用[InitDmDevice](https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/init/block_dev_initializer.cpp#218)发布节点。随后检查四个驱动和唯一映射，向`/sys/power/piano_resume`提交一次路径。内核确认空卷后，init才检查交换区签名。受保护路径不会向通用`/sys/power/resume`写入请求。
+
+首次挂载前缺少配置、硬件授权或映射时，实验init会终止，可能导致设备反复重启。其他内核、旧槽位、独立Recovery与外部引导入口也必须执行相同的镜像保护策略。尚未满足这些条件。请只做[离线检查](tests.md)。
+
+### Android 16的只读检查
+
+`android/early/first-stage.patch`基于AOSP android16-release的system/core。含/piano的实验构建仅在普通启动时进行只读检查。要求内核未提供disk且恢复设备为0:0。首次挂载前由`src/piano_probe.h`调用`resolve`检查映射身份和libblkid签名，仅接受普通交换区。遇到S1SUSPEND或未知签名会终止本次init流程，可能触发设备重启。实验路径不写/sys/power/resume，不生成/dev/.piano-resume。缺少/piano时沿用AOSP行为。此保护只覆盖实验分支，不能隔离其他引导入口或恢复后内核的读写。
 
 ### SunUEFI与Android解锁
 
@@ -24,12 +38,22 @@ Ubuntu使用dracut和systemd。早期解锁必须先创建目标映射，内核�
 
 在ARM64主机上用普通用户执行`bash tools/audit-keymint.sh vendor_a.img vendor_ramdisk00`。输入为可信的原厂EROFS镜像和LZ4格式的vendor ramdisk。需要支持`--cat`的dump.erofs、binutils、lz4和cpio。脚本只读取启动配置、动态依赖和UFS模块的调用关系。
 
-本机A槽的vendor.keymint-qti和vendor.qseecomd由`on init`启动，程序和依赖在/vendor。KeyMint依赖Binder和libqtikeymint，qseecomd依赖libQSEEComAPI和libminkdescriptor。[AOSP的恢复检查](https://android.googlesource.com/platform/system/core/+/android16-release/init/first_stage_init.cpp)早于首次挂载。提前加载四个驱动仍缺少此时能调用的可信服务。`vendor.car.hiber=hiberExit`触发的服务重启发生在用户空间，不能保证恢复内核首次访问存储时密钥已可用。
+本机A槽的vendor.keymint-qti和vendor.qseecomd由`on init`启动，程序和依赖在/vendor。KeyMint依赖Binder和libqtikeymint，qseecomd依赖libQSEEComAPI和libminkdescriptor。[AOSP的恢复检查](https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/init/first_stage_init.cpp)早于首次挂载。提前加载四个驱动仍缺少此时能调用的可信服务。`vendor.car.hiber=hiberExit`触发的服务重启发生在用户空间，不能保证恢复内核首次访问存储时密钥已可用。
 
 恢复要处理两组密钥。
 
 1. 休眠卷使用独立随机密钥。需要厂商支持的QTEE可信应用和ramdisk客户端，在无需挂载/vendor、/metadata和/data的条件下核验启动身份、卷标识、映射、镜像摘要及单次恢复计数，再解封装并经私有管道交给unlock。尚未确认本机提供此接口。
-2. /data的元数据加密和文件加密使用[硬件封装密钥](https://source.android.com/docs/security/features/encryption/hw-wrapped-keys)。[KeyMint](https://android.googlesource.com/platform/hardware/interfaces/+/refs/heads/main/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl)的`convertStorageKeyToEphemeral`用于生成本次启动有效的存储密钥封装。UFS模块中可见`ufshcd_crypto_enable`调用`blk_crypto_reprogram_all_keys`。还需验证恢复内核如何在首次读写前取得本次有效的封装。若休眠文件本身也经过元数据加密，读取镜像前就需要重建该层。
+2. /data的元数据加密和文件加密使用[硬件封装密钥](https://source.android.com/docs/security/features/encryption/hw-wrapped-keys)。[KeyMint](https://android.googlesource.com/platform/hardware/interfaces/+/0162af698935100a590b7359581ac8b1b80693e5/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl)的`convertStorageKeyToEphemeral`用于生成本次启动有效的存储密钥封装。UFS模块中可见`ufshcd_crypto_enable`调用`blk_crypto_reprogram_all_keys`。还需验证恢复内核如何在首次读写前取得本次有效的封装。若休眠文件本身也经过元数据加密，读取镜像前就需要重建该层。
+
+### 注册授权驱动与加载通信模块的先后顺序
+
+A、B槽原厂启动配置均未启用`CONFIG_TEE`。两槽的[模块依赖检查](../../../kernel/android/check-stock.py)都确认了三条调用关系。`smcinvoke_dlkm`依赖`qseecom_proxy`提供的注册函数，`ufshcd_crypto_qti`依赖`qcom_ice`提供的硬件槽编程函数，`qcom_ice`又依赖`qcom_scm`。这些关系说明本机有厂商通信和存储驱动。模块导入表无法证明可信端接受某次授权。
+
+[通用内核](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/init/main.c#1589)在执行ramdisk的init之前释放初始化代码。[Android 17的init](https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/init/first_stage_init.cpp#455)随后才加载vendor ramdisk中的模块。实验内核的`piano_sleep_register`位于`.init.text`，初始化完成后回调表只读。即使把四个通信模块加到普通启动清单，也赶不上注册窗口。
+
+厂商授权驱动需要内建，在初始化期完成注册。实际认证时，再独立确认通信通道、监听器和可信服务均已就绪。恢复内核还要在用户进程被冻结时完成授权，不能等待用户空间的监听器。当前构建没有可登记的量产授权驱动。
+
+[元数据密钥读取](https://android.googlesource.com/platform/system/vold/+/6d20a0078c2bcaa2499dc5d032f337bfe1182d9e/MetadataCrypt.cpp#121)需要访问fstab指定的目录，本机位于`/metadata`。[用户密钥目录](https://android.googlesource.com/platform/system/vold/+/6d20a0078c2bcaa2499dc5d032f337bfe1182d9e/FsCrypt.cpp#89)位于`/data`。[earlyBootEnded](https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/rootdir/init.rc#711)在挂载`/data`后触发。仅提前启动KeyMint仍然缺少首次挂载前可用的授权输入。
 
 ### 原厂KeyMint与UFS恢复检查
 
@@ -45,9 +69,21 @@ uv run tools/audit-ice.py vendorfs lib/modules dlkm > report.json
 
 首次挂载前应由厂商支持的受信任客户端在ramdisk内完成授权。需在文件系统均未挂载时证明QTEE和RPMB监听器可用、密钥操作不依赖上述文件路径，并由可信端拒绝旧镜像。若HyperOS休眠文件仍经过dm-default-key，还需先取得该层的本次启动封装。不能挂载休眠中的/metadata来读取密钥目录。原厂常规[元数据解锁流程](https://source.android.com/docs/security/features/encryption/metadata)依赖vold和KeyMint。目前未确认独立授权入口。
 
-原厂内核启用UFS BSG和内联加密。449个ramdisk模块与403个vendor_dlkm模块中，仅ufs_qcom.ko直接引用android_rvh_ufs_reprogram_all_keys跟踪点。不能据此排除内核内置回调或固件内部处理。[Android 15的6.6通用UFS驱动](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/drivers/ufs/core/ufshcd-crypto.c)在钩子未接管时调用[通用密钥槽恢复函数](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/block/blk-crypto-profile.c)。后者复用已有密钥对象，编程失败时发出警告，函数没有返回错误码。本机二进制确认存在调用，未验证运行时分支。
+原厂内核启用UFS BSG和内联加密。449个ramdisk模块与403个vendor_dlkm模块中，仅ufs_qcom.ko直接引用android_rvh_ufs_reprogram_all_keys跟踪点。不能据此排除内核内置回调或固件内部处理。[Android 15的6.6通用UFS驱动](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/ufs/core/ufshcd-crypto.c)在钩子未接管时调用[通用密钥槽恢复函数](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/block/blk-crypto-profile.c)。后者复用已有密钥对象，编程失败时发出警告，函数没有返回错误码。本机二进制确认存在调用，未验证运行时分支。
 
-恢复内核必须在放行普通读写前确认元数据和所有活动文件加密密钥的封装有效，包括当时未驻留硬件槽的密钥。若启动后封装失效，需要厂商支持的重新授权与更新机制，覆盖内核持有的密钥对象和硬件槽。任一环节未确认时禁止发起恢复。用户空间重启KeyMint无法替代这一步。
+### 恢复后第一次读写会用到哪些密钥
+
+A、B槽的vendor ramdisk都为`/data`列出F2FS和MIFS。两项都在`fileencryption`和`metadata_encryption`中指定了`wrappedkey_v0`。[Android的硬件封装说明](https://source.android.com/docs/security/features/encryption/hw-wrapped-keys)要求每次启动生成新的临时封装密钥。以下调用关系来自本次构建的Android 6.6.118公开源码，MIFS的内部行为还需小米源码或实机证据。
+
+| 持有引用的位置 | 需要单独检查的原因 |
+| --- | --- |
+| [dm-default-key](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/md/dm-default-key.c#278) | 元数据请求使用映射对象中的密钥。带文件加密标记的请求会跳过这一步。 |
+| [fscrypt主密钥](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/fs/crypto/keyring.c#469) | 同一用户再次添加已存在的密钥时，内核可以直接返回成功，原对象仍然保留。 |
+| [文件与加密模式](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/fs/crypto/keysetup.c#191) | 模式密钥准备好后，新打开的文件也可以复用该对象。没有驻留在硬件槽里的密钥可能在后续读写中再次使用。 |
+| [块设备请求](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/include/linux/blk-crypto.h#90) | 多个请求可以引用同一个不可变密钥对象。旧请求全部完成并从设备移除密钥前，不能释放对象或原地覆盖封装。 |
+| [UFS硬件槽](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/block/blk-crypto-profile.c#420) | 通用重编程函数只遍历当前槽位。它无法验证前四处引用是否属于本次启动。 |
+
+因此，重新添加文件密钥成功、KeyMint服务重启、UFS回调执行都不足以允许首次读写。可信驱动须确认本次授权涵盖元数据和所有活动文件密钥，并证明没有上层请求仍会提交旧对象。内核在[暂停和恢复期间](kernel.md#隔离层与等待)检查隔离层队列。这个检查无法覆盖尚未提交给该层的请求。缺少任何一项证据时保持休眠关闭。
 
 ### 跨启动重新授权与UFS钩子的边界
 
@@ -60,9 +96,9 @@ uv run tools/audit-ufs-hook.py lib/modules/ufs_qcom.ko
 
 本机A槽预编译策略中，只有vold对vold_key有convert_storage_key_to_ephemeral权限。keystore能查找KeyMint服务。init没有查到对应授权。离线策略不能证明首次挂载时策略已加载，也不覆盖运行时修改。
 
-[AOSP vold](https://android.googlesource.com/platform/system/vold/+/refs/heads/android16-release/Keystore.cpp)把长期封装交给[Keystore2](https://android.googlesource.com/platform/system/security/+/refs/heads/android16-release/keystore2/src/security_level.rs)检查权限，再调用KeyMint。旧的每次启动封装不满足输入条件。原厂服务导出方法不代表可信应用接受休眠恢复请求。尚未确认无挂载时的长期封装来源、用户凭据授权和防重放机制。恢复用户凭据加密数据仍须满足[用户解锁条件](https://android.googlesource.com/platform/system/vold/+/refs/heads/android16-release/FsCrypt.cpp)。
+[AOSP vold](https://android.googlesource.com/platform/system/vold/+/6d20a0078c2bcaa2499dc5d032f337bfe1182d9e/Keystore.cpp#153)把长期封装交给[Keystore2](https://android.googlesource.com/platform/system/security/+/cbb2ef1617a94d6cdf2dc2ccb7a545575dbb20cb/keystore2/src/security_level.rs#1104)检查权限，再调用KeyMint。旧的每次启动封装不满足输入条件。原厂服务导出方法不代表可信应用接受休眠恢复请求。尚未确认无挂载时的长期封装来源、用户凭据授权和防重放机制。恢复用户凭据加密数据仍须满足[用户解锁条件](https://android.googlesource.com/platform/system/vold/+/6d20a0078c2bcaa2499dc5d032f337bfe1182d9e/FsCrypt.cpp)。
 
-tools/audit-ufs-hook.py使用pyelftools和Capstone检查原厂ARM64驱动的重定位、回调返回值和分支汇合点。只识别本机验证过的编译形式。输出中的调用方为直接引用，不能证明每次恢复都经过钩子。
+[工具](../tools/audit-ufs-hook.py)使用pyelftools和Capstone核对A、B槽的主机模板、两份电源管理回调表、链路恢复分支和密钥钩子的返回值。只接受已确认的编译形式。`ufshcd_wl_resume`中的Hibern8成功分支会跳过控制器重置。`ufs_qcom_resume`引用`qcom_ice_resume`，单凭此调用无法证明跨启动授权或控制器重置发生过。
 
 | 回调写入的err | 本机ufshcd_crypto_enable的行为 |
 | --- | --- |
@@ -72,7 +108,7 @@ tools/audit-ufs-hook.py使用pyelftools和Capstone检查原厂ARM64驱动的重�
 
 ufshcd_hba_enable在探测、初始化和控制器复位时均可能执行。钩子只能用于已获授权后的槽位重编程，不能据此判断本次属于休眠恢复。不得在回调内等待依赖同一UFS设备的用户空间服务。
 
-恢复必须在存储请求仍被阻止时完成授权与密钥对象更新。[dm-default-key](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/drivers/md/dm-default-key.c)和[fscrypt](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/fs/crypto/inline_crypt.c)各自持有密钥对象。只更新已占用的槽位会遗漏后续分配使用的对象。控制器恢复路径还必须独立检查更新结果，失败时不得放行读写。当前缺少厂商提供的恢复授权接口和能够传播失败的实机恢复路径，保持自动恢复关闭。
+恢复必须在存储请求仍被阻止时完成授权与密钥对象更新。[dm-default-key](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/md/dm-default-key.c)和[fscrypt](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/fs/crypto/inline_crypt.c)各自持有密钥对象。只更新已占用的槽位会遗漏后续分配使用的对象。控制器恢复路径还必须独立检查更新结果，失败时不得放行读写。[保护补丁](kernel.md)在生成快照前要求确认链路已关闭，恢复后要求独立核实主机状态。当前缺少厂商授权驱动和实机证据，保持自动恢复关闭。
 
 ### 原厂安全休眠组件与失败处理
 
@@ -82,9 +118,9 @@ ufshcd_hba_enable在探测、初始化和控制器复位时均可能执行。钩
 
 按Android 15的6.6通用内核源码，需要在三个位置处理失败。
 
-1. 发起恢复前完成认证。[software_resume](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/kernel/power/hibernate.c)在PM_RESTORE_PREPARE之前调用[swsusp_check](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/kernel/power/swap.c)，发现休眠签名后会写回交换区头。写入sysfs成功也不能证明恢复成功。未经授权不得提交恢复请求，不能依靠通知回调保护原始卷头。
-2. 诊断构建须从启动开始禁用休眠。通用内核的nohibernate参数使hibernation_available返回假，同时限制自动恢复、sysfs和[/dev/snapshot](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/kernel/power/user.c)。noresume只限制自动恢复。两者都不保护普通挂载，不能在有待恢复镜像时直接冷启动。未改动本机参数。
-3. 完成镜像切换后，[设备电源管理层](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/drivers/base/power/main.c)会记录设备恢复错误并继续处理其他设备。必须在已休眠的内核里预先实现对受保护请求的拦截，在首次放行前核对授权、密钥对象和硬件槽。失败时保持拦截，禁止普通挂载和日志回放。不能冻结整台UFS控制器后等待同一控制器提供授权数据。尚无本机可验证的授权提供方，未部署内核改动。
+1. 发起恢复前完成认证。[software_resume](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/hibernate.c)在PM_RESTORE_PREPARE之前调用[swsusp_check](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/swap.c)，发现休眠签名后会写回交换区头。写入sysfs成功也不能证明恢复成功。未经授权不得提交恢复请求，不能依靠通知回调保护原始卷头。
+2. 诊断构建须从启动开始禁用休眠。通用内核的nohibernate参数使hibernation_available返回假，同时限制自动恢复、sysfs和[/dev/snapshot](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/user.c)。原版内核的`noresume`只限制自动恢复。[实验补丁](kernel.md)检测到此参数时也拒绝专用入口的请求。两者都不保护普通挂载，不能在有待恢复镜像时直接冷启动。未改动本机参数。
+3. 完成镜像切换后，[设备电源管理层](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/base/power/main.c)会记录设备恢复错误并继续处理其他设备。必须在已休眠的内核里预先实现对受保护请求的拦截，在首次放行前核对授权、密钥对象和硬件槽。失败时保持拦截，禁止普通挂载和日志回放。不能冻结整台UFS控制器后等待同一控制器提供授权数据。尚无本机可验证的授权提供方，未部署内核改动。
 
 ### 厂商服务与恢复期间的读写隔离
 
@@ -94,7 +130,7 @@ ufshcd_hba_enable在探测、初始化和控制器复位时均可能执行。钩
 
 ### 不改变分区表时的存储安排
 
-Ubuntu只管理自己的文件。Android侧待验证的方案是在本机userdata内通过[AOSP ImageManager](https://android.googlesource.com/platform/system/core/+/f106650b04706705683f60ca4fc4cbfad0f8fb05/fs_mgr/libfiemap/image_manager.cpp)创建固定镜像，使用独立加密映射。这样两套系统都不需要写入另一套系统的文件系统。当前工具不创建该镜像。
+Ubuntu只管理自己的文件。Android侧待验证的方案是在本机userdata内通过[AOSP ImageManager](https://android.googlesource.com/platform/system/fs/fs_mgr/+/157112fcbaa00b6e84c63146cfde249c56cd652c/libfiemap/image_manager.cpp)创建固定镜像，使用独立加密映射。这样两套系统都不需要写入另一套系统的文件系统。当前工具不创建该镜像。
 
 本机vendor_boot的fstab为/data提供F2FS和MIFS两项，均启用wrappedkey_v0，密钥目录位于/metadata。首次挂载前无法假定能读到该目录。必须证明映射可在不挂载休眠中的/data和/metadata时重建，并能验证映射的完整性和新旧版本。OTA、文件系统检查、镜像移动或分区变化都可能使旧记录失效。不得把固定文件地址直接当作可信映射。
 
@@ -108,10 +144,16 @@ SukiSU模块执行时报告实际挂载类型、QTEE模块、设备节点和KeyM
 
 本机A、B槽普通启动清单均已覆盖qcom-scm。按依赖顺序还需要qseecom_proxy、si_core_module、mem_object和smcinvoke_dlkm，Recovery清单已覆盖这四项。静态依赖齐全不代表在该时点加载安全。需核对TrustZone监听器和RPMB服务的接管顺序，确认密钥服务能在首次挂载前运行。当前没有加载驱动或调整原厂清单的安装脚本。
 
-`android/early/early-qtee.patch`只供普通用户在解出的原厂vendor ramdisk副本上使用。进入副本根目录执行`patch -p1 --fuzz=0 < /path/to/android/early/early-qtee.patch`。它在普通modules.load末尾添加四个模块。原厂启用并行加载，清单顺序无法保证服务就绪。android/early/first-stage.patch在加载阶段结束后检查四个模块的sysfs目录，仍需验证设备节点、TrustZone通信、RPMB监听器、密钥服务及映射认证。模块目录存在不代表服务成功。不要将这些实验文件刷入实机。
+`android/early/early-qtee.patch`只供普通用户在解出的原厂vendor ramdisk副本上使用。进入副本根目录执行`patch -p1 --fuzz=0 < /path/to/android/early/early-qtee.patch`。它在普通modules.load末尾添加四个模块。原厂启用并行加载，清单顺序无法保证服务就绪。两份init补丁都在加载阶段结束后检查四个模块的sysfs目录，仍需验证设备节点、TrustZone通信、RPMB监听器、密钥服务及映射认证。模块目录存在不代表服务成功。不要将这些实验文件刷入实机。
 
-## 2026-12-28原厂接口核查
+## 原厂可信应用与授权范围
+
+小米公开的[qseecom_proxy.c](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/misc/qseecom_proxy.c)把请求交给注册的驱动。A槽的`smcinvoke_dlkm`导入`qseecom_proxy`提供的`provide_qseecom_kernel_fun_ops`。[Linux QTEE文档](https://docs.kernel.org/tee/qtee.html)说明如何传递对象和调用请求。高通公开的[SM8750目录](https://github.com/qualcomm/qtee-tas/tree/b7f3c1b25149be32791cb7838f7dc0b836a1a7c8/ta/sm8750)列出两个预编译文件，[仓库说明](https://github.com/qualcomm/qtee-tas/blob/b7f3c1b25149be32791cb7838f7dc0b836a1a7c8/README.md)标明使用测试签名。这些资料没有给出本机量产固件认可的休眠服务标识、接口版本或调用规范。该结论仅限这些公开资料和下述离线检查。
+
+[KeyMint V3接口](https://android.googlesource.com/platform/hardware/interfaces/+/0162af698935100a590b7359581ac8b1b80693e5/security/keymint/aidl/aidl_api/android.hardware.security.keymint/3/android/hardware/security/keymint/IKeyMintDevice.aidl)提供`earlyBootEnded`和`convertStorageKeyToEphemeral`。前者标记早期启动期结束，后者需要有效的长期封装。[Resume-on-Reboot](https://source.android.com/docs/core/ota/resume-on-reboot)处理更新重启后的用户凭据恢复。这些接口都没有定义如何让从镜像返回的内核证明身份并消费一次休眠授权。
+
+[Android 17的元数据加密代码](https://android.googlesource.com/platform/system/vold/+/6d20a0078c2bcaa2499dc5d032f337bfe1182d9e/MetadataCrypt.cpp#184)复用`wrappedkey_v0`这个dm选项。需分别核对fstab和实际的加密层，不能只看设备映射参数推断封装版本。
 
 在本机A槽的system、system_ext、vendor和odm的VINTF清单中，vendor声明了KeyMint V3、ISecureClock和ISharedSecret。检查到的服务清单没有声明ISecretkeeper或IRebootEscrow。兼容性矩阵会提到可选接口，不能据此推断有正在运行的实现。
 
-[KeyMint接口定义](https://android.googlesource.com/platform/hardware/interfaces/+/refs/heads/main/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl)规定存储密钥的临时封装与本次启动相关。启动内核能取得一次合法封装，仍需证明恢复内核第一次访问数据前能重新取得有效授权。原厂可信应用的调用规范、镜像身份和防重放契约尚未确认。不能把密钥写入EFI卷、报告或模块来传递授权。[UFS恢复检查](kernel.md)保留此限制。
+[KeyMint接口定义](https://android.googlesource.com/platform/hardware/interfaces/+/0162af698935100a590b7359581ac8b1b80693e5/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl)规定存储密钥的临时封装与本次启动相关。启动内核能取得一次合法封装，仍需证明恢复内核第一次访问数据前能重新取得有效授权。原厂可信应用的调用规范、镜像身份和防重放契约尚未确认。不能把密钥写入EFI卷、报告或模块来传递授权。[UFS恢复检查](kernel.md)保留此限制。
