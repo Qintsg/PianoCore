@@ -23,6 +23,6 @@ check:
 		sh -n "$$file"
 	done
 	patch --batch --fuzz=0 --output="$$work/piano-pen-radio" ../device/bluetooth/piano-pen-radio.py devices/input/pen-radio.patch
-	PYTHONPYCACHEPREFIX="$$work/cache" /usr/bin/python3 -m py_compile "$$work/piano-pen-radio" boot/switch/tools/*.py storage/resize-192/*.py virtualization/gunyah/*.py
+	PYTHONPYCACHEPREFIX="$$work/cache" /usr/bin/python3 -m py_compile "$$work/piano-pen-radio" boot/switch/tools/*.py kernel/android/*.py storage/resize-192/*.py virtualization/gunyah/*.py
 	udevadm verify devices/input/*.rules
 	echo 'PianoCore本地检查通过。'
