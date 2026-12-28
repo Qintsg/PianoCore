@@ -545,3 +545,9 @@ additions are separate from the distribution packages and release images.
   b7a715f7c03c45c6b4575bf88596bfd79658b8ce and Droid-VM/edk2-gunyah
   90c4d52c7d11485318bbb4fb9291a15ea1550ab2, with the VirtioBlk DMA patch.
   See firmware.fd.license and licenses/ in that directory.
+- platform/kernel/android: Qintsg's GPL-2.0-only hwid implementation for
+  MiCode/Xiaomi_Kernel_OpenSource 45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71.
+  The host libbpf patch retains the upstream LGPL-2.1 OR BSD-2-Clause
+  licensing. The two sleep patches in platform/boot/switch/kernel target
+  this source. No proprietary kernel modules or private device reports are
+  included. Additional build inputs are listed in the Android kernel guide.

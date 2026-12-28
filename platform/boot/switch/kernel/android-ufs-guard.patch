@@ -1,0 +1,265 @@
+--- a/kernel/power/Kconfig
++++ b/kernel/power/Kconfig
+@@ -95,6 +95,7 @@
+ config PIANO_SLEEP_GUARD
+ 	bool "PianoSwitch Android 6.6 experimental hibernation guard"
+ 	depends on HIBERNATION && BLK_DEV_DM=y
++	depends on SCSI_UFSHCD=y && SCSI_UFS_CRYPTO && ANDROID_VENDOR_HOOKS
+ 	help
+ 	  仅用于离线研究。需要内建的厂商授权驱动，否则禁用休眠。
+ 	  仅允许独立镜像设备、零偏移和重启模式。
+--- a/include/linux/piano_sleep.h
++++ b/include/linux/piano_sleep.h
+@@ -13,6 +13,7 @@
+ #include <linux/types.h>
+ 
+ struct mapped_device;
++struct ufs_hba;
+ 
+ struct piano_sleep_ops {
+ 	/* 返回受保护设备。必须确认镜像路径独立，所有数据访问均经过此设备。 */
+@@ -25,6 +26,8 @@
+ 	int (*seal)(dev_t image);
+ 	/* 普通启动内核在首次检查卷头之前核验镜像并保留一次性授权。 */
+ 	int (*authenticate)(dev_t image);
++	/* 仅限恢复内核。在控制器启用前核实本轮授权和设备身份，准备本次封装。 */
++	int (*authorize_ufs)(struct mapped_device *data, struct ufs_hba *hba);
+ 	/* 恢复内核从可信端重新取得本次授权，核验全部密钥更新后消费票据。 */
+ 	int (*refresh)(struct mapped_device *data);
+ 	/* 原内核放弃本次休眠，无需访问受保护设备即可撤销本次授权。 */
+@@ -34,4 +37,8 @@
+ };
+ 
+ int __init piano_sleep_register(const struct piano_sleep_ops *ops);
++/* 仅供内建的UFS核心使用。begin返回1表示受保护恢复，0表示普通启动。 */
++int piano_sleep_ufs_begin(void);
++int piano_sleep_ufs_authorize(struct ufs_hba *hba);
++int piano_sleep_ufs_end(int status);
+ #endif
+--- a/kernel/power/piano_sleep.h
++++ b/kernel/power/piano_sleep.h
+@@ -9,6 +9,7 @@
+ #ifndef _POWER_PIANO_SLEEP_H
+ #define _POWER_PIANO_SLEEP_H
+ 
++#include <linux/atomic.h>
+ #include <linux/device-mapper.h>
+ #include <linux/piano_sleep.h>
+ #include <linux/sched/mm.h>
+@@ -19,10 +20,58 @@
+ static bool piano_restored;
+ static int piano_failed, piano_early, piano_noirq;
+ 
++/* 仅允许一个控制器完成一次恢复。重复、并发、漏报和错误都阻止放行。 */
++enum piano_ufs_state {
++	PIANO_UFS_IDLE,
++	PIANO_UFS_WAIT,
++	PIANO_UFS_BUSY,
++	PIANO_UFS_READY,
++	PIANO_UFS_FAILED,
++};
++static atomic_t piano_ufs_state = ATOMIC_INIT(PIANO_UFS_IDLE);
++
++int piano_sleep_ufs_begin(void)
++{
++	int old = atomic_cmpxchg(&piano_ufs_state, PIANO_UFS_WAIT, PIANO_UFS_BUSY);
++
++	if (old == PIANO_UFS_IDLE)
++		return 0;
++	if (old == PIANO_UFS_WAIT)
++		return 1;
++	atomic_set(&piano_ufs_state, PIANO_UFS_FAILED);
++	return -EBUSY;
++}
++
++int piano_sleep_ufs_authorize(struct ufs_hba *hba)
++{
++	unsigned int flags;
++	int ret;
++
++	if (atomic_read(&piano_ufs_state) != PIANO_UFS_BUSY ||
++	    !piano_ops || !piano_paused || !piano_data || !hba)
++		return -EPERM;
++	flags = memalloc_noio_save();
++	ret = piano_ops->authorize_ufs(piano_data, hba);
++	memalloc_noio_restore(flags);
++	if (atomic_read(&piano_ufs_state) != PIANO_UFS_BUSY)
++		return -EBUSY;
++	return ret > 0 ? -EPROTO : ret;
++}
++
++int piano_sleep_ufs_end(int status)
++{
++	if (!status && atomic_cmpxchg(&piano_ufs_state, PIANO_UFS_BUSY,
++				     PIANO_UFS_READY) == PIANO_UFS_BUSY)
++		return 0;
++	atomic_set(&piano_ufs_state, PIANO_UFS_FAILED);
++	return status < 0 ? status : -EIO;
++}
++
+ int __init piano_sleep_register(const struct piano_sleep_ops *ops)
+ {
+ 	if (!ops || !ops->select_data || !ops->prepare || !ops->validate || !ops->seal ||
+-	    !ops->authenticate || !ops->refresh || !ops->cancel || !ops->quarantine)
++	    !ops->authenticate || !ops->authorize_ufs || !ops->refresh ||
++	    !ops->cancel || !ops->quarantine)
+ 		return -EINVAL;
+ 
+ 	if (piano_ops)
+@@ -109,7 +158,12 @@
+ 		    piano_early != suspend_stats.failed_resume_early ||
+ 		    piano_noirq != suspend_stats.failed_resume_noirq)
+ 			piano_ops->quarantine(-EIO);
++		if (atomic_read_acquire(&piano_ufs_state) != PIANO_UFS_READY)
++			piano_ops->quarantine(-EKEYREJECTED);
+ 		ret = piano_ops->refresh(piano_data);
++		if (!ret && atomic_cmpxchg(&piano_ufs_state, PIANO_UFS_READY,
++					   PIANO_UFS_IDLE) != PIANO_UFS_READY)
++			piano_ops->quarantine(-EBUSY);
+ 	} else {
+ 		ret = piano_ops->cancel();
+ 	}
+--- a/kernel/power/hibernate.c
++++ b/kernel/power/hibernate.c
+@@ -342,6 +342,8 @@
+ 	if (!in_suspend) {
+ #ifdef CONFIG_PIANO_SLEEP_GUARD
+ 		piano_restored = true;
++		/* 在syscore_resume和任何设备恢复之前开始跟踪新的控制器会话。 */
++		atomic_set_release(&piano_ufs_state, PIANO_UFS_WAIT);
+ #endif
+ 		events_check_enabled = false;
+ 		clear_or_poison_free_pages();
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -10,6 +10,10 @@
+  */
+ 
+ #include <linux/async.h>
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++#include <linux/piano_sleep.h>
++#include <linux/sched/mm.h>
++#endif
+ #include <linux/devfreq.h>
+ #include <linux/nls.h>
+ #include <linux/of.h>
+@@ -983,15 +987,41 @@
+ /**
+  * ufshcd_hba_start - Start controller initialization sequence
+  * @hba: per adapter instance
++ * @guarded: 本次是否需要跨启动授权
+  */
+-static inline void ufshcd_hba_start(struct ufs_hba *hba)
++static inline int ufshcd_hba_start(struct ufs_hba *hba, bool guarded)
+ {
+ 	u32 val = CONTROLLER_ENABLE;
+ 
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	if (guarded) {
++		unsigned int flags;
++		int err;
++
++		if (!(hba->caps & UFSHCD_CAP_CRYPTO) ||
++		    !hba->crypto_profile.num_slots ||
++		    !(hba->crypto_profile.key_types_supported & BLK_CRYPTO_KEY_TYPE_HW_WRAPPED) ||
++		    (hba->android_quirks & UFSHCD_ANDROID_QUIRK_BROKEN_CRYPTO_ENABLE))
++			return -EOPNOTSUPP;
++		err = piano_sleep_ufs_authorize(hba);
++		if (err)
++			return err;
++
++		/* 只接受厂商明确确认。缺少回调时禁止用旧封装重放所有槽。 */
++		err = -EOPNOTSUPP;
++		flags = memalloc_noio_save();
++		trace_android_rvh_ufs_reprogram_all_keys(hba, &err);
++		memalloc_noio_restore(flags);
++		if (err)
++			return err < 0 ? err : -EPROTO;
++		val |= CRYPTO_GENERAL_ENABLE;
++	} else
++#endif
+ 	if (ufshcd_crypto_enable(hba))
+ 		val |= CRYPTO_GENERAL_ENABLE;
+ 
+ 	ufshcd_writel(hba, val, REG_CONTROLLER_ENABLE);
++	return 0;
+ }
+ 
+ /**
+@@ -4726,6 +4756,7 @@
+ /**
+  * ufshcd_hba_execute_hce - initialize the controller
+  * @hba: per adapter instance
++ * @guarded: 受保护的恢复只允许一次初始化
+  *
+  * The controller resets itself and controller firmware initialization
+  * sequence kicks off. When controller is ready it will set
+@@ -4733,10 +4764,11 @@
+  *
+  * Return: 0 on success, non-zero value on failure.
+  */
+-static int ufshcd_hba_execute_hce(struct ufs_hba *hba)
++static int ufshcd_hba_execute_hce(struct ufs_hba *hba, bool guarded)
+ {
+-	int retry_outer = 3;
++	int retry_outer = guarded ? 0 : 3;
+ 	int retry_inner;
++	int ret;
+ 
+ start:
+ 	if (ufshcd_is_hba_active(hba))
+@@ -4746,10 +4778,14 @@
+ 	/* UniPro link is disabled at this point */
+ 	ufshcd_set_link_off(hba);
+ 
+-	ufshcd_vops_hce_enable_notify(hba, PRE_CHANGE);
++	ret = ufshcd_vops_hce_enable_notify(hba, PRE_CHANGE);
++	if (guarded && ret)
++		return ret;
+ 
+ 	/* start controller initialization sequence */
+-	ufshcd_hba_start(hba);
++	ret = ufshcd_hba_start(hba, guarded);
++	if (ret)
++		return ret;
+ 
+ 	/*
+ 	 * To initialize a UFS host controller HCE bit must be set to 1.
+@@ -4783,7 +4819,9 @@
+ 	/* enable UIC related interrupts */
+ 	ufshcd_enable_intr(hba, UFSHCD_UIC_MASK);
+ 
+-	ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
++	ret = ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
++	if (guarded && ret)
++		return ret;
+ 
+ 	return 0;
+ }
+@@ -4792,6 +4830,17 @@
+ {
+ 	int ret;
+ 
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	ret = piano_sleep_ufs_begin();
++	if (ret < 0)
++		return ret;
++	if (ret) {
++		if (hba->quirks & UFSHCI_QUIRK_BROKEN_HCE)
++			return piano_sleep_ufs_end(-EOPNOTSUPP);
++		ret = ufshcd_hba_execute_hce(hba, true);
++		return piano_sleep_ufs_end(ret);
++	}
++#endif
+ 	if (hba->quirks & UFSHCI_QUIRK_BROKEN_HCE) {
+ 		ufshcd_set_link_off(hba);
+ 		ufshcd_vops_hce_enable_notify(hba, PRE_CHANGE);
+@@ -4812,7 +4861,7 @@
+ 
+ 		ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
+ 	} else {
+-		ret = ufshcd_hba_execute_hce(hba);
++		ret = ufshcd_hba_execute_hce(hba, false);
+ 	}
+ 
+ 	return ret;

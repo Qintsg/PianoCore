@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# 项目 PianoCore
+# 文件 Kconfig
+# 作者 Codex
+# 日期 2026-12-28
+# 配置小米硬件标识驱动。
+config MI_HARDWARE_ID
+	tristate "Xiaomi hardware identification for piano"
+	depends on QCOM_SOCINFO
+	help
+	  从启动参数读取项目编号、硬件版本和电阻采样值，供小米驱动查询。
+	  使用vendor/sun_perf.config时编译为hwid.ko。

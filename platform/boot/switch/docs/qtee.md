@@ -1,6 +1,6 @@
 # 早期解锁与原厂授权
 
-以下命令从仓库根目录执行。只读取可信镜像的离线副本。
+以下命令从`platform/boot/switch`目录执行。只读取可信镜像的离线副本。
 
 ## 两套恢复卷与早期启动
 
@@ -109,3 +109,9 @@ SukiSU模块执行时报告实际挂载类型、QTEE模块、设备节点和KeyM
 本机A、B槽普通启动清单均已覆盖qcom-scm。按依赖顺序还需要qseecom_proxy、si_core_module、mem_object和smcinvoke_dlkm，Recovery清单已覆盖这四项。静态依赖齐全不代表在该时点加载安全。需核对TrustZone监听器和RPMB服务的接管顺序，确认密钥服务能在首次挂载前运行。当前没有加载驱动或调整原厂清单的安装脚本。
 
 `android/early/early-qtee.patch`只供普通用户在解出的原厂vendor ramdisk副本上使用。进入副本根目录执行`patch -p1 --fuzz=0 < /path/to/android/early/early-qtee.patch`。它在普通modules.load末尾添加四个模块。原厂启用并行加载，清单顺序无法保证服务就绪。android/early/first-stage.patch在加载阶段结束后检查四个模块的sysfs目录，仍需验证设备节点、TrustZone通信、RPMB监听器、密钥服务及映射认证。模块目录存在不代表服务成功。不要将这些实验文件刷入实机。
+
+## 2026-12-28原厂接口核查
+
+在本机A槽的system、system_ext、vendor和odm的VINTF清单中，vendor声明了KeyMint V3、ISecureClock和ISharedSecret。检查到的服务清单没有声明ISecretkeeper或IRebootEscrow。兼容性矩阵会提到可选接口，不能据此推断有正在运行的实现。
+
+[KeyMint接口定义](https://android.googlesource.com/platform/hardware/interfaces/+/refs/heads/main/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl)规定存储密钥的临时封装与本次启动相关。启动内核能取得一次合法封装，仍需证明恢复内核第一次访问数据前能重新取得有效授权。原厂可信应用的调用规范、镜像身份和防重放契约尚未确认。不能把密钥写入EFI卷、报告或模块来传递授权。[UFS恢复检查](kernel.md)保留此限制。

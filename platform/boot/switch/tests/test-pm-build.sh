@@ -28,20 +28,28 @@ for setting in disable enable; do
         grep -Fxq CONFIG_HIBERNATION_SNAPSHOT_DEV=y "$out/.config"
         build kernel/power/user.o
     fi
-    build kernel/power/hibernate.o kernel/power/swap.o kernel/power/snapshot.o \
+    build drivers/ufs/core/ufshcd.o drivers/ufs/core/ufshcd-crypto.o \
+          kernel/power/hibernate.o kernel/power/swap.o kernel/power/snapshot.o \
           drivers/md/dm.o drivers/md/dm-default-key.o drivers/base/power/main.o
     obj=$out/kernel/power/hibernate.o
+    ufs=$out/drivers/ufs/core/ufshcd.o
+    llvm-nm "$ufs" > "$out/ufs-symbols"
     llvm-nm "$obj" > "$out/symbols"
     if [[ $setting == enable ]]; then
         grep -wq piano_sleep_register "$out/symbols"
         for fn in dm_get_md dm_piano_pause dm_piano_release dm_put; do
             grep -Eq " U $fn$" "$out/symbols"
         done
-        ld.lld -r "$obj" "$out/drivers/md/dm.o" -o "$out/guard.o"
+        for fn in piano_sleep_ufs_begin piano_sleep_ufs_authorize piano_sleep_ufs_end; do
+            grep -Eq " U $fn$" "$out/ufs-symbols"
+            grep -Eq " T $fn$" "$out/symbols"
+        done
+        grep -q 'android_rvh_ufs_reprogram_all_keys' "$out/ufs-symbols"
+        ld.lld -r "$obj" "$ufs" "$out/drivers/ufs/core/ufshcd-crypto.o" "$out/drivers/md/dm.o" -o "$out/guard.o"
         llvm-nm --undefined-only "$out/guard.o" > "$out/unresolved"
-        if grep -Eq ' U dm_(get_md|piano_pause|piano_release|put)$' "$out/unresolved"; then exit 1; fi
+        if grep -Eq ' U (dm_(get_md|piano_pause|piano_release|put)|piano_sleep_ufs_.*|ufshcd_crypto_enable)$' "$out/unresolved"; then exit 1; fi
         llvm-objdump -dr --disassemble-symbols=hibernation_available "$obj"
-    elif grep -q piano_ "$out/symbols"; then
+    elif grep -q piano_ "$out/symbols" "$out/ufs-symbols"; then
         exit 1
     fi
     echo "PIANO_SLEEP_GUARD $setting 编译和符号检查通过"
