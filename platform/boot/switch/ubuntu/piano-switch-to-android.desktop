@@ -1,0 +1,20 @@
+# 项目 PianoSwitch
+# 文件 piano-switch-to-android.desktop
+# 作者 Codex
+# 日期 2026-12-28
+# 用当前用户的单次启动入口调用Visor。
+[Desktop Entry]
+Type=Application
+Name=切换到HyperOS
+Comment=保存工作后正常重启到Android，不保留应用
+Exec=/usr/local/lib/piano-switch/cold-launch.sh
+Icon=system-reboot
+Terminal=false
+StartupNotify=false
+Categories=System;
+Keywords=Android;HyperOS;Ubuntu;重启;安卓;双系统;
+Actions=Check;
+
+[Desktop Action Check]
+Name=只检查切换条件
+Exec=/usr/local/lib/piano-switch/cold-launch.sh check

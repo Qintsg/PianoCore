@@ -1,0 +1,38 @@
+timeout=15
+default=HyperOS
+remember_last=0
+autoboot=0
+quiet=1
+selfheal=0
+title=none
+logo=none
+theme=twilight
+show_names=1
+center_info=0
+icon_size=138
+icon_spacing=122
+name_size=26
+blur=1
+box_radius=34
+power_position=bottomleft
+power_icons=1
+power_icon_size=34
+shutdown_icon=\EFI\visor\icons\power_shutdown.png
+reboot_icon=\EFI\visor\icons\power_reboot.png
+firmware_icon=\EFI\visor\icons\power_bios.png
+anim_speed=10
+accent=1
+accent_variant=tonal
+entry {
+    name = "HyperOS"
+    icon = \EFI\visor\icons\hyperos.png
+    kernel = \EFI\tools\AndroidBoot.efi
+}
+
+entry {
+    name = "Ubuntu"
+    icon = \EFI\visor\icons\ubuntu.png
+    kernel = \EFI\tools\PianoGunyah.efi
+    initrd = \EFI\piano\initrd.img
+    cmdline = "root=PARTUUID=@ROOT_PARTUUID@ rootfstype=ext4 rw rootwait log_buf_len=2M panic=15 msm.separate_gpu_kms=0 piano.boot=persistent systemd.gpt_auto=0 quiet splash loglevel=3 systemd.show_status=false rd.systemd.show_status=false vt.global_cursor_default=0"
+}

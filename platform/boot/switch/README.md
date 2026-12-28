@@ -1,13 +1,16 @@
 # PianoSwitch
 
-小米平板8 Pro（piano）的Ubuntu与HyperOS切换工具。目标是切换系统后保留两边打开的应用。
+小米平板8 Pro（piano）的Ubuntu与HyperOS切换工具。[PianoCore](../../README.md)在这里维护两种启动流程。
 
-**当前仅供实验。请勿刷入补丁或在日常设备上触发休眠。** 默认模块只做检查。两端的真实休眠恢复和原厂QTEE跨启动授权尚未通过验证。
+使用[正常重启切换](docs/cold.md)前请保存工作。Ubuntu端从桌面发起，Android端从SukiSU Nova执行。当前正常切换模块为`PianoSwitch-Cold-1.1.zip`。已在实机EFI副本上验证写入、读回和撤销，尚未完成实机双向重启。
+
+[保留应用的交替休眠](docs/usage.md)仍在研究。原厂QTEE跨启动授权和原厂模块兼容性待确认。不要刷入实验补丁或在日常设备上触发休眠。
 
 ## 当前能力
 
 | 功能 | 已验证范围 | 尚缺条件 |
 | --- | --- | --- |
+| 正常重启切换 | Ubuntu已安装并通过只读预检，Android模块1.1已打包 | Android导入和实际双向启动 |
 | Visor一次性启动请求 | 在EFI副本上写入、撤销、拒绝覆盖 | 实机引导、失败回退 |
 | 独立加密卷 | 临时ext4和F2FS卷卸载后重建映射并只读解锁 | 独立于休眠文件系统的可信映射与授权 |
 | 读写隔离 | Ubuntu临时块设备的并发读写测试，Android通用内核对象编译 | 原厂驱动、恢复回调和异常断电验证 |
@@ -15,13 +18,13 @@
 
 ## 本地构建
 
-在ARM64 Ubuntu上安装make、GCC、G++、libblkid-dev、uuid-dev和libcryptsetup-dev。在仓库根目录运行以下命令编译本地工具、检查脚本语法并测试启动目标识别。这一步无需root权限。
+在ARM64 Ubuntu上安装make、GCC、G++、libblkid-dev、uuid-dev和libcryptsetup-dev。在`platform/boot/switch`目录运行以下命令编译本地工具、检查脚本语法并测试启动目标识别。这一步无需root权限。
 
 ```sh
 make check
 ```
 
-准备[Visor源码及构建依赖](docs/usage.md)后生成Android模块。所有产物保存在本地的`private/`目录。
+正常切换用`make cold`，参数见[冷启动切换说明](docs/cold.md)。以下三种模块用于休眠实验。准备[Visor源码及构建依赖](docs/usage.md)后生成Android模块。所有产物保存在本地的`private/`目录。
 
 ```sh
 make visor VISOR_SRC=/path/to/Visor-BootManager

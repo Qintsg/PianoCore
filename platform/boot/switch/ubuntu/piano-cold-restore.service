@@ -1,0 +1,21 @@
+# 项目 PianoSwitch
+# 文件 piano-cold-restore.service
+# 作者 Codex
+# 日期 2026-12-28
+# 开机后撤销由Android发起的临时Visor选择。
+[Unit]
+Description=PianoSwitch restore Visor menu
+After=local-fs.target
+ConditionPathExists=/dev/disk/by-partlabel/sunuefi_esp
+ConditionKernelCommandLine=piano.boot=persistent
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/lib/piano-switch/cold-esp.sh restore
+PrivateMounts=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+TimeoutStartSec=30s
+
+[Install]
+WantedBy=multi-user.target
