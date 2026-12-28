@@ -83,6 +83,11 @@ int main(int argc, char **argv) {
          !fstatfs(d, &fs) && (unsigned long)fs.f_type == F2FS_SUPER_MAGIC &&
          fs.f_bsize == 4096, "仅限私有4KiB F2FS目录");
     const char *name = "hyperos.img";
+    int policy = 0;
+    need(!ioctl(d, FS_IOC_GETFLAGS, &policy), "无法读取目录属性");
+    fprintf(stderr, "目录：文件级加密=%d，压缩=%d\n",
+            !!(policy & FS_ENCRYPT_FL), !!(policy & FS_COMPR_FL));
+    if (!strcmp(argv[1], "policy")) return 0;
     if (!strcmp(argv[1], "reserve")) {
         struct stat st;
         need(fstatat(d, name, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT,
@@ -91,8 +96,9 @@ int main(int argc, char **argv) {
         int fd = openat(d, ".", O_TMPFILE | O_RDWR | O_CLOEXEC, 0600);
         need(fd >= 0, "内核或权限不允许匿名临时文件");
         int initial = 0;
-        need(!ioctl(fd, FS_IOC_GETFLAGS, &initial) &&
-             !(initial & (FS_ENCRYPT_FL | FS_COMPR_FL)), "目录启用了文件级加密或压缩，停止预留");
+        need(!ioctl(fd, FS_IOC_GETFLAGS, &initial), "无法读取新文件属性");
+        need(!(initial & FS_ENCRYPT_FL), "新文件继承了文件级加密");
+        need(!(initial & FS_COMPR_FL), "新文件继承了压缩");
         __u32 pin = 1;
         need(!ioctl(fd, F2FS_IOC_SET_PIN_FILE, &pin), "无法固定文件");
         need(!fallocate(fd, 0, 0, CAP) && !fsync(fd), "预留失败");

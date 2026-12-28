@@ -6,7 +6,7 @@
 
 ### 在Android预留16GiB
 
-`bash package.sh`会另外生成`private/PianoSwitch-Space-16GiB.zip`。仅限已确认rescue挂载在/mnt/rescue的piano平板。**在SukiSU Nova导入就会尝试占用16GiB**。需确保/data有至少36GiB可用空间，全程保持供电。目标是`/data/adb/piano-switch/hyperos.img`，报告保存在`/mnt/rescue/Piano-Space.*`。模块无开机任务，卸载后文件仍保留。重复导入只检查现有文件。
+`bash package.sh`会另外生成`private/PianoSwitch-Space-16GiB-v1.1.zip`。仅限已确认rescue挂载在/mnt/rescue的piano平板。**在SukiSU Nova导入就会尝试占用16GiB**。需确保/data有至少36GiB可用空间，全程保持供电。目标是独立目录中的`/data/piano-switch/hyperos.img`，程序检查旧目录以防重复分配，不修改原有加密策略，报告保存在`/mnt/rescue/Piano-Space.*`。模块无开机任务，卸载后文件仍保留。重复导入只检查现有文件。
 
 程序先在私有目录创建匿名临时文件，固定后分配空间，检查移动次数、范围和可用空间。只有通过检查才发布文件。权限、文件级加密、压缩、空洞或不支持的范围标记都可能使操作停止。目录同步失败时可能已发布文件，应检查报告和路径。现阶段只预留空间，未格式化或激活，禁止按物理地址写入。若需释放空间，须确认文件仍为未使用的预留文件，且没有挂接设备、活动交换区和待恢复镜像。
 
@@ -15,6 +15,7 @@
 先按下文编译unlock、resolve和probe-test。需要f2fs-tools、cryptsetup-bin、dmsetup、openssl、jq、e2fsprogs、util-linux和udev，/var/tmp可用空间须超过60GiB，/run须为tmpfs。
 
 ```sh
+gcc -O2 -Wall -Wextra -Werror test-fscrypt.c -o private/test-fscrypt
 gcc -O2 -Wall -Wextra -Werror -static -s reserve-android.c -o private/reserve-android
 gcc -O2 -Wall -Wextra -Werror -DPIANO_LOOP_LAB reserve-android.c -o private/loop-map
 sudo bash test-reserve.sh

@@ -32,8 +32,17 @@ cleanup() {
 trap cleanup EXIT
 mkdir fs
 truncate -s 44G lab.img
-mkfs.f2fs -q lab.img
+mkfs.f2fs -q -O encrypt lab.img
 mount -t f2fs -o loop,nodev,nosuid,noexec lab.img fs
+(cd fs && "$bin/test-fscrypt")
+(
+    cd fs/encrypted
+    "$tool" policy
+    rc=0
+    "$tool" reserve 2>"$work/refusal" || rc=$?
+    [[ $rc == 2 && ! -e hyperos.img ]]
+    grep -F '新文件继承了文件级加密' "$work/refusal"
+)
 mkdir -m700 fs/storage
 cd fs/storage
 "$tool" reserve
