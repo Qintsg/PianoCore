@@ -1,0 +1,6 @@
+id=piano_switch
+name=PianoSwitch
+version=0.1.0
+versionCode=1
+author=Qintsg
+description=小米平板8 Pro交替休眠条件检查。执行按钮只读检查，不触发重启。
