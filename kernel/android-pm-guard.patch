@@ -1,7 +1,138 @@
-diff -urN orig/include/linux/piano_sleep.h edit/include/linux/piano_sleep.h
---- orig/include/linux/piano_sleep.h
+diff -urN base/drivers/md/dm-core.h edit/drivers/md/dm-core.h
+--- base/drivers/md/dm-core.h
++++ edit/drivers/md/dm-core.h
+@@ -161,6 +161,9 @@
+ #define DMF_SUSPENDED_INTERNALLY 7
+ #define DMF_POST_SUSPENDING 8
+ #define DMF_EMULATE_ZONE_APPEND 9
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++#define DMF_PIANO_GUARD 10
++#endif
+
+ void disable_discard(struct mapped_device *md);
+ void disable_write_zeroes(struct mapped_device *md);
+diff -urN base/drivers/md/dm.c edit/drivers/md/dm.c
+--- base/drivers/md/dm.c
++++ edit/drivers/md/dm.c
+@@ -2625,6 +2625,74 @@
+ 	queue_work(md->wq, &md->work);
+ }
+
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++/*
++ * PianoSwitch，仅供独立的单段linear层。拒绝等待被冻住的持锁者或设备。
++ * 不调用可能依赖其他设备的目标回调，不更换映射表。
++ */
++int dm_piano_pause(struct mapped_device *md)
++{
++	struct dm_table *map;
++	unsigned long cookie, deadline;
++	int ret = -EBUSY;
++
++	if (!mutex_trylock(&md->suspend_lock))
++		return -EBUSY;
++	if (dm_suspended_md(md) || dm_suspended_internally_md(md) ||
++	    test_bit(DMF_BLOCK_IO_FOR_SUSPEND, &md->flags) ||
++	    test_bit(DMF_DELETING, &md->flags) || test_bit(DMF_FREEING, &md->flags))
++		goto out;
++	map = rcu_dereference_protected(md->map, lockdep_is_held(&md->suspend_lock));
++	if (!map || map->type != DM_TYPE_BIO_BASED || map->num_targets != 1 ||
++	    strcmp(dm_table_get_target(map, 0)->type->name, "linear")) {
++		ret = -EOPNOTSUPP;
++		goto out;
++	}
++
++	set_bit(DMF_BLOCK_IO_FOR_SUSPEND, &md->flags);
++	smp_mb__after_atomic();
++	deadline = jiffies + msecs_to_jiffies(1000);
++	cookie = start_poll_synchronize_srcu(&md->io_barrier);
++	while (!poll_state_synchronize_srcu(&md->io_barrier, cookie)) {
++		if (time_after_eq(jiffies, deadline)) {
++			ret = -ETIMEDOUT;
++			goto abort;
++		}
++		usleep_range(1000, 2000);
++	}
++	/* 禁止把未完成的底层请求带进快照。新请求由DM原有队列保留。 */
++	if (dm_in_flight_bios(md) || work_busy(&md->work))
++		goto abort;
++	set_bit(DMF_PIANO_GUARD, &md->flags);
++	set_bit(DMF_SUSPENDED, &md->flags);
++	ret = 0;
++	goto out;
++abort:
++	dm_queue_flush(md);
++out:
++	mutex_unlock(&md->suspend_lock);
++	return ret;
++}
++
++int dm_piano_release(struct mapped_device *md)
++{
++	int ret = -EBUSY;
++
++	if (!mutex_trylock(&md->suspend_lock))
++		return -EBUSY;
++	if (dm_suspended_md(md) && !dm_suspended_internally_md(md) &&
++	    test_bit(DMF_PIANO_GUARD, &md->flags) &&
++	    test_bit(DMF_BLOCK_IO_FOR_SUSPEND, &md->flags)) {
++		clear_bit(DMF_PIANO_GUARD, &md->flags);
++		clear_bit(DMF_SUSPENDED, &md->flags);
++		dm_queue_flush(md);
++		ret = 0;
++	}
++	mutex_unlock(&md->suspend_lock);
++	return ret;
++}
++#endif
++
+ /*
+  * Swap in a new table, returning the old one for the caller to destroy.
+  */
+@@ -2637,6 +2705,12 @@
+ 	mutex_lock(&md->suspend_lock);
+
+ 	/* device must be suspended */
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	if (test_bit(DMF_PIANO_GUARD, &md->flags)) {
++		map = ERR_PTR(-EBUSY);
++		goto out;
++	}
++#endif
+ 	if (!dm_suspended_md(md))
+ 		goto out;
+
+@@ -2884,6 +2958,12 @@
+ 	r = -EINVAL;
+ 	mutex_lock_nested(&md->suspend_lock, SINGLE_DEPTH_NESTING);
+
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	if (test_bit(DMF_PIANO_GUARD, &md->flags)) {
++		r = -EBUSY;
++		goto out;
++	}
++#endif
+ 	if (!dm_suspended_md(md))
+ 		goto out;
+
+diff -urN base/include/linux/device-mapper.h edit/include/linux/device-mapper.h
+--- base/include/linux/device-mapper.h
++++ edit/include/linux/device-mapper.h
+@@ -504,6 +504,10 @@
+  */
+ int dm_suspend(struct mapped_device *md, unsigned int suspend_flags);
+ int dm_resume(struct mapped_device *md);
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++int dm_piano_pause(struct mapped_device *md);
++int dm_piano_release(struct mapped_device *md);
++#endif
+
+ /*
+  * Event functions.
+diff -urN base/include/linux/piano_sleep.h edit/include/linux/piano_sleep.h
+--- base/include/linux/piano_sleep.h
 +++ edit/include/linux/piano_sleep.h
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,37 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * 项目 PianoSwitch
@@ -21,15 +152,17 @@ diff -urN orig/include/linux/piano_sleep.h edit/include/linux/piano_sleep.h
 +struct piano_sleep_ops {
 +	/* 返回受保护设备。必须确认镜像路径独立，所有数据访问均经过此设备。 */
 +	int (*select_data)(dev_t image, dev_t *data);
-+	/* 映射暂停后核验拓扑、授权和本次事务。失败时不得遗留有效票据。 */
++	/* 在冻结用户进程前准备授权和独立看门狗。失败时不得遗留有效票据。 */
 +	int (*prepare)(struct mapped_device *data, dev_t image);
++	/* 暂停后只检查已准备好的状态，不能等待用户空间或受保护设备。 */
++	int (*validate)(struct mapped_device *data, dev_t image);
 +	/* 镜像写完后提交认证信息。 */
 +	int (*seal)(dev_t image);
 +	/* 普通启动内核在首次检查卷头之前核验镜像并保留一次性授权。 */
 +	int (*authenticate)(dev_t image);
 +	/* 恢复内核从可信端重新取得本次授权，核验全部密钥更新后消费票据。 */
 +	int (*refresh)(struct mapped_device *data);
-+	/* 原内核放弃本次休眠，撤销所有未完成的授权。 */
++	/* 原内核放弃本次休眠，无需访问受保护设备即可撤销本次授权。 */
 +	int (*cancel)(void);
 +	/* 恢复失败时保持设备隔离，转入厂商的不可返回故障处理路径。 */
 +	void (*quarantine)(int error) __noreturn;
@@ -37,8 +170,8 @@ diff -urN orig/include/linux/piano_sleep.h edit/include/linux/piano_sleep.h
 +
 +int __init piano_sleep_register(const struct piano_sleep_ops *ops);
 +#endif
-diff -urN orig/kernel/power/Kconfig edit/kernel/power/Kconfig
---- orig/kernel/power/Kconfig
+diff -urN base/kernel/power/Kconfig edit/kernel/power/Kconfig
+--- base/kernel/power/Kconfig
 +++ edit/kernel/power/Kconfig
 @@ -82,7 +82,7 @@
 
@@ -63,8 +196,8 @@ diff -urN orig/kernel/power/Kconfig edit/kernel/power/Kconfig
  config PM_STD_PARTITION
  	string "Default resume partition"
  	depends on HIBERNATION
-diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
---- orig/kernel/power/hibernate.c
+diff -urN base/kernel/power/hibernate.c edit/kernel/power/hibernate.c
+--- base/kernel/power/hibernate.c
 +++ edit/kernel/power/hibernate.c
 @@ -47,6 +47,10 @@
  sector_t swsusp_resume_block;
@@ -77,7 +210,7 @@ diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
  enum {
  	HIBERNATION_INVALID,
  	HIBERNATION_PLATFORM,
-@@ -87,6 +91,10 @@
+@@ -82,6 +86,10 @@
 
  bool hibernation_available(void)
  {
@@ -88,7 +221,7 @@ diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
  	return nohibernate == 0 &&
  		!security_locked_down(LOCKDOWN_HIBERNATION) &&
  		!secretmem_active() && !cxl_mem_active();
-@@ -337,6 +345,9 @@
+@@ -332,6 +340,9 @@
  		pr_err("Error %d creating image\n", error);
 
  	if (!in_suspend) {
@@ -98,14 +231,16 @@ diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
  		events_check_enabled = false;
  		clear_or_poison_free_pages();
  	}
-@@ -401,9 +412,17 @@
+@@ -396,9 +407,19 @@
  		goto Thaw;
  	}
 
 +#ifdef CONFIG_PIANO_SLEEP_GUARD
 +	error = piano_pause_data();
-+	if (error)
++	if (error) {
++		piano_finish_data(false, error);
 +		goto Thaw;
++	}
 +#endif
  	error = dpm_prepare(PMSG_FREEZE);
  	if (error) {
@@ -116,7 +251,7 @@ diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
  		goto Thaw;
  	}
 
-@@ -744,6 +763,13 @@
+@@ -734,10 +755,22 @@
  	}
 
  	pr_info("hibernation entry\n");
@@ -130,7 +265,16 @@ diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
  	pm_prepare_console();
  	error = pm_notifier_call_chain_robust(PM_HIBERNATION_PREPARE, PM_POST_HIBERNATION);
  	if (error)
-@@ -763,6 +789,9 @@
+ 		goto Restore;
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	error = piano_prepare_data();
++	if (error)
++		goto Exit;
++#endif
+
+ 	ksys_sync_helper();
+
+@@ -751,6 +784,9 @@
  	if (error)
  		goto Thaw;
 
@@ -140,13 +284,16 @@ diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
  	error = hibernation_snapshot(hibernation_mode == HIBERNATION_PLATFORM);
  	if (error || freezer_test_done)
  		goto Free_bitmaps;
-@@ -780,6 +809,13 @@
+@@ -768,6 +804,16 @@
  		pm_pr_dbg("Writing hibernation image.\n");
  		error = swsusp_write(flags);
  		swsusp_free();
 +#ifdef CONFIG_PIANO_SLEEP_GUARD
 +		if (!error) {
++			unsigned int noio = memalloc_noio_save();
++
 +			error = piano_ops->seal(swsusp_resume_device);
++			memalloc_noio_restore(noio);
 +			if (error)
 +				piano_ops->quarantine(error);
 +		}
@@ -154,7 +301,7 @@ diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
  		if (!error) {
  			if (hibernation_mode == HIBERNATION_TEST_RESUME)
  				snapshot_test = true;
-@@ -793,6 +829,9 @@
+@@ -781,9 +827,16 @@
  	}
 
   Free_bitmaps:
@@ -164,7 +311,25 @@ diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
  	free_basic_memory_bitmaps();
   Thaw:
  	unlock_device_hotplug();
-@@ -957,6 +996,15 @@
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	if (piano_data)
++		piano_finish_data(false, error);
++#endif
+ 	if (snapshot_test) {
+ 		pm_pr_dbg("Checking hibernation image\n");
+ 		error = swsusp_check(false);
+@@ -795,6 +848,10 @@
+ 	/* Don't bother checking whether freezer_test_done is true */
+ 	freezer_test_done = false;
+  Exit:
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	if (piano_data)
++		piano_finish_data(false, error);
++#endif
+ 	pm_notifier_call_chain(PM_POST_HIBERNATION);
+  Restore:
+ 	pm_restore_console();
+@@ -945,6 +1002,15 @@
  	pm_pr_dbg("Looking for hibernation image.\n");
 
  	mutex_lock(&system_transition_mutex);
@@ -180,7 +345,7 @@ diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
  	error = swsusp_check(true);
  	if (error)
  		goto Unlock;
-@@ -1020,6 +1068,10 @@
+@@ -1008,6 +1074,10 @@
   */
  static int __init software_resume_initcall(void)
  {
@@ -191,7 +356,7 @@ diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
  	/*
  	 * If the user said "noresume".. bail out early.
  	 */
-@@ -1177,8 +1229,11 @@
+@@ -1165,8 +1235,11 @@
  	dev_t dev;
  	int error;
 
@@ -204,7 +369,7 @@ diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
 
  	if (len && buf[len-1] == '\n')
  		len--;
-@@ -1215,7 +1270,9 @@
+@@ -1203,7 +1276,9 @@
  	pm_pr_dbg("Configured hibernation resume from disk to %u\n",
  		  swsusp_resume_device);
  	noresume = 0;
@@ -215,10 +380,10 @@ diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
  	return n;
  }
 
-diff -urN orig/kernel/power/piano_sleep.h edit/kernel/power/piano_sleep.h
---- orig/kernel/power/piano_sleep.h
+diff -urN base/kernel/power/piano_sleep.h edit/kernel/power/piano_sleep.h
+--- base/kernel/power/piano_sleep.h
 +++ edit/kernel/power/piano_sleep.h
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,121 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * 项目 PianoSwitch
@@ -232,15 +397,17 @@ diff -urN orig/kernel/power/piano_sleep.h edit/kernel/power/piano_sleep.h
 +
 +#include <linux/device-mapper.h>
 +#include <linux/piano_sleep.h>
++#include <linux/sched/mm.h>
 +
 +static const struct piano_sleep_ops *piano_ops __ro_after_init;
 +static struct mapped_device *piano_data;
++static bool piano_paused;
 +static bool piano_restored;
 +static int piano_failed, piano_early, piano_noirq;
 +
 +int __init piano_sleep_register(const struct piano_sleep_ops *ops)
 +{
-+	if (!ops || !ops->select_data || !ops->prepare || !ops->seal ||
++	if (!ops || !ops->select_data || !ops->prepare || !ops->validate || !ops->seal ||
 +	    !ops->authenticate || !ops->refresh || !ops->cancel || !ops->quarantine)
 +		return -EINVAL;
 +
@@ -252,15 +419,16 @@ diff -urN orig/kernel/power/piano_sleep.h edit/kernel/power/piano_sleep.h
 +
 +static void piano_release_data(void)
 +{
-+	int ret = dm_resume(piano_data);
++	int ret = piano_paused ? dm_piano_release(piano_data) : 0;
 +
 +	if (ret)
 +		piano_ops->quarantine(ret);
++	piano_paused = false;
 +	dm_put(piano_data);
 +	piano_data = NULL;
 +}
 +
-+static int piano_pause_data(void)
++static int piano_prepare_data(void)
 +{
 +	dev_t data = 0;
 +	int ret;
@@ -279,19 +447,28 @@ diff -urN orig/kernel/power/piano_sleep.h edit/kernel/power/piano_sleep.h
 +	if (!piano_data)
 +		return -ENODEV;
 +
-+	/* 保留原映射表，排空已提交请求。此时用户进程与可冻结线程均已冻结。 */
-+	ret = dm_suspend(piano_data, 0);
-+	if (ret) {
-+		dm_put(piano_data);
-+		piano_data = NULL;
-+		return ret;
-+	}
-+
 +	ret = piano_ops->prepare(piano_data, swsusp_resume_device);
-+	if (ret) {
++	if (ret)
 +		piano_release_data();
++	return ret;
++}
++
++static int piano_pause_data(void)
++{
++	unsigned int flags;
++	int ret;
++
++	if (!piano_data || piano_paused)
++		return -EINVAL;
++	ret = dm_piano_pause(piano_data);
++	if (ret)
 +		return ret;
-+	}
++	piano_paused = true;
++	flags = memalloc_noio_save();
++	ret = piano_ops->validate(piano_data, swsusp_resume_device);
++	memalloc_noio_restore(flags);
++	if (ret)
++		return ret;
 +	piano_failed = suspend_stats.failed_resume;
 +	piano_early = suspend_stats.failed_resume_early;
 +	piano_noirq = suspend_stats.failed_resume_noirq;
@@ -300,6 +477,7 @@ diff -urN orig/kernel/power/piano_sleep.h edit/kernel/power/piano_sleep.h
 +
 +static void piano_finish_data(bool restored, int error)
 +{
++	unsigned int flags;
 +	int ret;
 +
 +	if (!piano_data) {
@@ -307,7 +485,10 @@ diff -urN orig/kernel/power/piano_sleep.h edit/kernel/power/piano_sleep.h
 +			piano_ops->quarantine(-ENODEV);
 +		return;
 +	}
++	flags = memalloc_noio_save();
 +	if (restored) {
++		if (!piano_paused)
++			piano_ops->quarantine(-EPERM);
 +		if (error)
 +			piano_ops->quarantine(error);
 +		if (piano_failed != suspend_stats.failed_resume ||
@@ -318,6 +499,7 @@ diff -urN orig/kernel/power/piano_sleep.h edit/kernel/power/piano_sleep.h
 +	} else {
 +		ret = piano_ops->cancel();
 +	}
++	memalloc_noio_restore(flags);
 +	if (ret)
 +		piano_ops->quarantine(ret);
 +	piano_release_data();

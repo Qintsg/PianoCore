@@ -7,7 +7,7 @@
 set -euo pipefail
 umask 077
 [[ $EUID == 0 && $# == 0 ]]
-guard=$(realpath -e "$(dirname "$0")/private/hold-share")
+guard=$(realpath -e "$(dirname "$0")/../private/hold-share")
 work=$(mktemp -d /run/piano-map.XXXXXXXX)
 cd "$work"
 name=piano-test-${work##*.}

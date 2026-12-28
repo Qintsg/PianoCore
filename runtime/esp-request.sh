@@ -11,7 +11,11 @@ case "$1" in arm|cancel) ;; *) exit 2 ;; esac
 case "$2" in ubuntu|hyperos) ;; *) exit 2 ;; esac
 esp=$(cd "$3" && pwd -P)
 base=$(cd "$(dirname "$0")" && pwd -P)
-ref=$base/private/Visor-Piano-Once.efi
+if [ -x /system/bin/getprop ]; then
+    ref=$base/private/Visor-Piano-Once.efi
+else
+    ref=$base/../private/Visor-Piano-Once.efi
+fi
 dir=$esp/EFI/visor
 marker=$dir/next-os.once
 staged=$dir/next-os.new

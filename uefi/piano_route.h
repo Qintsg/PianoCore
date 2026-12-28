@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSD-2-Clause
+/* SPDX-License-Identifier: MIT
  * 项目：小米平板8 Pro双系统维护
  * 文件：piano_route.h
  * 作者：Codex

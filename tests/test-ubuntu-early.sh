@@ -7,7 +7,7 @@
 set -euo pipefail
 umask 077
 [[ $EUID == 0 && $# == 0 && ! -e /dev/mapper/piano-ubuntu ]]
-bin=$(realpath -e "$(dirname "$0")/private")
+bin=$(realpath -e "$(dirname "$0")/../private")
 [[ $(findmnt -no FSTYPE -T /run) == tmpfs ]]
 (( $(df -B1 --output=avail /run | tail -1) > 768*1024**2 ))
 work=$(mktemp -d /run/piano-ext4.XXXXXXXX)

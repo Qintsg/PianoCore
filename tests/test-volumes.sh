@@ -9,11 +9,11 @@ umask 077
 export LC_ALL=C
 [[ $EUID == 0 && $# == 0 ]]
 command -v cryptsetup
-resolver=$(dirname "$0")/private/resolve
+resolver=$(dirname "$0")/../private/resolve
 [[ -x $resolver ]]
-probe=$(dirname "$0")/private/probe-test
+probe=$(dirname "$0")/../private/probe-test
 [[ -x $probe ]]
-unlock=$(dirname "$0")/private/unlock
+unlock=$(dirname "$0")/../private/unlock
 [[ -x $unlock && ! -e /dev/mapper/piano-ubuntu && ! -e /dev/mapper/piano-hyperos ]]
 [[ $(findmnt -n -o FSTYPE -T /var/tmp) == ext4 ]]
 [[ $(findmnt -n -o FSTYPE -T /run) == tmpfs ]]

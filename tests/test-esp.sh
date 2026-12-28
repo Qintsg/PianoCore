@@ -8,13 +8,13 @@
 set -euo pipefail
 umask 077
 [[ $EUID != 0 && $# == 1 && -f $1 && ! -L $1 ]] || exit 1
-base=$(cd "$(dirname "$0")" && pwd -P)
+base=$(cd "$(dirname "$0")/.." && pwd -P)
 work=$(mktemp -d /dev/shm/piano-esp.XXXXXXXX)
 trap 'rm -r -- "$work"' EXIT
 img=$work/esp.img
 cp -- "$1" "$img"
 [[ $(stat -c %s "$img") == 536870912 ]]
-cc -std=c17 -O2 -Wall -Wextra -Werror "$base/route-check.c" -o "$work/route-check"
+cc -std=c17 -O2 -Wall -Wextra -Werror "$base/uefi/route-check.c" -o "$work/route-check"
 marker=::/EFI/visor/next-os.once
 mcopy -i "$img" ::/EFI/visor/boot.conf "$work/before.conf"
 if mdir -i "$img" "$marker" >/dev/null 2>&1; then echo '已有未消费的请求。' >&2; exit 1; fi

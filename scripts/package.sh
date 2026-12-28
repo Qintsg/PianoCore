@@ -6,25 +6,25 @@
 # 构建SukiSU Nova模块，默认只检查，验证文件仅能在设备上生成。
 set -euo pipefail
 umask 077
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 mkdir -p private
 temp=$(mktemp -d "$PWD/private/package.XXXXXXXX")
 trap 'rm -r -- "$temp"' EXIT
 [[ $(uname -m) == aarch64 ]]
-gcc -O2 -Wall -Wextra -Werror -static -s pin-query.c -o "$temp/pin-query"
-gcc -O2 -Wall -Wextra -Werror -static -s hold-share.c -o "$temp/hold-share"
+gcc -O2 -Wall -Wextra -Werror -static -s android/native/pin-query.c -o "$temp/pin-query"
+gcc -O2 -Wall -Wextra -Werror -static -s src/hold-share.c -o "$temp/hold-share"
 install -m 0755 "$temp/hold-share" ./private/hold-share
-install -m 0755 android-check.sh switch.sh esp-request.sh action.sh "$temp/"
+install -m 0755 android/module/android-check.sh runtime/switch.sh runtime/esp-request.sh android/module/action.sh "$temp/"
 mkdir "$temp/private"
 mv "$temp/hold-share" "$temp/private/"
 install -m 0644 private/Visor-Piano-Once.efi "$temp/private/"
-install -m 0644 Visor-LICENSE.txt "$temp/"
-install -m 0644 module.prop LICENSE "$temp/"
+install -m 0644 uefi/Visor-LICENSE.txt "$temp/"
+install -m 0644 android/module/module.prop LICENSE "$temp/"
 touch "$temp/skip_mount"
 (cd "$temp" && zip -Xq module.zip action.sh switch.sh android-check.sh esp-request.sh module.prop LICENSE Visor-LICENSE.txt skip_mount private/*.efi pin-query private/hold-share)
 mv "$temp/module.zip" private/PianoSwitch.zip
-install -m 0644 diagnose-install.sh "$temp/customize.sh"
-install -m 0755 diagnose.sh "$temp/"
+install -m 0644 android/module/diagnose-install.sh "$temp/customize.sh"
+install -m 0755 android/module/diagnose.sh "$temp/"
 cat > "$temp/module.prop" <<'EOF'
 id=piano_switch_report
 name=PianoSwitch Report
@@ -35,9 +35,9 @@ description=导入时保存本机休眠条件报告，无开机任务。
 EOF
 (cd "$temp" && zip -Xq report.zip customize.sh diagnose.sh android-check.sh module.prop LICENSE skip_mount pin-query)
 mv "$temp/report.zip" private/PianoSwitch-Report-1.1.zip
-gcc -O2 -Wall -Wextra -Werror -static -s reserve-android.c -o "$temp/reserve-android"
-install -m 0644 reserve-install.sh "$temp/customize.sh"
-install -m 0755 reserve-run.sh "$temp/"
+gcc -O2 -Wall -Wextra -Werror -static -s android/native/reserve-android.c -o "$temp/reserve-android"
+install -m 0644 android/module/reserve-install.sh "$temp/customize.sh"
+install -m 0755 android/module/reserve-run.sh "$temp/"
 cat > "$temp/module.prop" <<'EOF'
 id=piano_switch_space
 name=PianoSwitch Space 16GiB

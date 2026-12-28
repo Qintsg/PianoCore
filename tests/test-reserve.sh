@@ -8,7 +8,7 @@ set -euo pipefail
 umask 077
 [[ $EUID == 0 && ( $# == 0 || ( $# == 1 && $1 == --fragmented ) ) ]]
 mode=${1:-normal}
-tool=$(realpath -e "$(dirname "$0")/private/reserve-android")
+tool=$(realpath -e "$(dirname "$0")/../private/reserve-android")
 bin=$(dirname "$tool")
 [[ ! -e /dev/mapper/piano-hyperos && -x $bin/loop-map && -x $bin/resolve ]]
 [[ $(findmnt -no FSTYPE -T /run) == tmpfs ]]

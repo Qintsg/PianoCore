@@ -13,8 +13,8 @@ backing=$(losetup --noheadings --output BACK-FILE "$loop")
 [[ $backing == /dev/shm/piano-switch.*/loop.img && -f $backing ]]
 [[ $(findmnt -n -o FSTYPE -T "$backing") == tmpfs ]]
 [[ $(findmnt -n -o FSTYPE --mountpoint "$esp") == vfat ]]
-base=$(cd "$(dirname "$0")" && pwd -P)
-action=$base/esp-request.sh
+base=$(cd "$(dirname "$0")/.." && pwd -P)
+action=$base/runtime/esp-request.sh
 marker=$esp/EFI/visor/next-os.once
 [[ ! -e $marker && ! -e $esp/EFI/visor/next-os.lock && ! -e $esp/EFI/visor/next-os.new ]]
 status=0

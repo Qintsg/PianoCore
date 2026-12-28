@@ -34,12 +34,12 @@ for setting in disable enable; do
     llvm-nm "$obj" > "$out/symbols"
     if [[ $setting == enable ]]; then
         grep -wq piano_sleep_register "$out/symbols"
-        for fn in dm_get_md dm_suspend dm_resume dm_put; do
+        for fn in dm_get_md dm_piano_pause dm_piano_release dm_put; do
             grep -Eq " U $fn$" "$out/symbols"
         done
         ld.lld -r "$obj" "$out/drivers/md/dm.o" -o "$out/guard.o"
         llvm-nm --undefined-only "$out/guard.o" > "$out/unresolved"
-        if grep -Eq ' U dm_(get_md|suspend|resume|put)$' "$out/unresolved"; then exit 1; fi
+        if grep -Eq ' U dm_(get_md|piano_pause|piano_release|put)$' "$out/unresolved"; then exit 1; fi
         llvm-objdump -dr --disassemble-symbols=hibernation_available "$obj"
     elif grep -q piano_ "$out/symbols"; then
         exit 1
