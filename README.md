@@ -39,6 +39,22 @@ ext4可能将预分配范围标为unwritten。绕过文件系统写入不能让e
 
 原厂A槽的两个早期ramdisk中能找到QSEE和SMC相关内核模块，但未找到独立的KeyMint服务或cryptsetup程序。仅凭QTEE设备节点无法确认提前解锁可用。实际接入需在挂载用户数据之前建立可信密钥访问，验证受信任启动状态和防重放策略，再向解锁程序提供本系统密钥。不要在已休眠系统的数据卷上尝试解锁实验。
 
+### 不改变分区表时的存储安排
+
+Ubuntu只管理自己的文件。Android侧待验证的方案是在本机userdata内通过[AOSP ImageManager](https://android.googlesource.com/platform/system/core/+/f106650b04706705683f60ca4fc4cbfad0f8fb05/fs_mgr/libfiemap/image_manager.cpp)创建固定镜像，使用独立加密映射。这样两套系统都不需要写入另一套系统的文件系统。当前工具不创建该镜像。
+
+本机vendor_boot的fstab为/data提供F2FS和MIFS两项，均启用wrappedkey_v0，密钥目录位于/metadata。首次挂载前无法假定能读到该目录。必须证明映射可在不挂载休眠中的/data和/metadata时重建，并能验证映射的完整性和新旧版本。OTA、文件系统检查、镜像移动或分区变化都可能使旧记录失效。不得把固定文件地址直接当作可信映射。
+
+ImageManager默认将映射描述保存在/metadata/gsi下。MapAllImages需要读取描述才能建立逻辑设备。计划在正常运行时通过原生接口确认可靠固定和dm-linear映射，再将描述保存在首次挂载前可读的独立位置。描述必须绑定本机、启动版本、卷身份和防回滚计数器。只有校验通过才能创建映射。不能使用需要挂载/data的loop路径。当前没有可验证的早期认证服务，因此不导出物理区段。
+
+SukiSU模块执行时报告实际挂载类型、QTEE模块、设备节点和KeyMint服务可见性。pin-query只对模块自带的module.prop调用F2FS_IOC_GET_PIN_FILE。成功只说明当前路径接受查询，无法确认固定文件、跨启动重建映射或密钥持久性。开机后服务可见也无法证明早期可用。
+
+### 核对早期驱动
+
+使用普通账户运行`bash audit-ramdisk.sh /path/to/vendor_boot.img`。需要unpack_bootimg、lz4、cpio和kmod。仅处理可信的单段LZ4原厂镜像副本。脚本在临时目录重建模块索引，用modprobe的只读依赖查询比较普通启动和Recovery清单。厂商镜像可能缺少modules.order和内建模块索引，检查范围限于镜像内的可加载模块。
+
+本机A、B槽普通启动清单均已覆盖qcom-scm。按依赖顺序还需要qseecom_proxy、si_core_module、mem_object和smcinvoke_dlkm，Recovery清单已覆盖这四项。静态依赖齐全不代表在该时点加载安全。需核对TrustZone监听器和RPMB服务的接管顺序，确认密钥服务能在首次挂载前运行。当前没有加载驱动或调整原厂清单的安装脚本。
+
 ### 加密卷测试
 
 需要ARM64 Ubuntu、GCC、G++、libblkid-dev、uuid-dev、libcryptsetup-dev、cryptsetup-bin、udev和util-linux。在ext4的/var/tmp中需要超过40GiB可用空间，/run应为tmpfs。检查脚本后在项目目录运行。

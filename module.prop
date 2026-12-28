@@ -1,6 +1,6 @@
 id=piano_switch
 name=PianoSwitch
-version=0.3.0-experimental
-versionCode=3
+version=0.4.0-experimental
+versionCode=4
 author=Qintsg
 description=小米平板8 Pro交替休眠实验。默认只读检查。完成双向恢复验证并启用后，执行会休眠并切换到Ubuntu。
