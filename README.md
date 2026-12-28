@@ -4,6 +4,24 @@
 
 ## 检查条件
 
+### 在Android预留16GiB
+
+`bash package.sh`会另外生成`private/PianoSwitch-Space-16GiB.zip`。仅限已确认rescue挂载在/mnt/rescue的piano平板。**在SukiSU Nova导入就会尝试占用16GiB**。需确保/data有至少36GiB可用空间，全程保持供电。目标是`/data/adb/piano-switch/hyperos.img`，报告保存在`/mnt/rescue/Piano-Space.*`。模块无开机任务，卸载后文件仍保留。重复导入只检查现有文件。
+
+程序先在私有目录创建匿名临时文件，固定后分配空间，检查移动次数、范围和可用空间。只有通过检查才发布文件。权限、文件级加密、压缩、空洞或不支持的范围标记都可能使操作停止。目录同步失败时可能已发布文件，应检查报告和路径。现阶段只预留空间，未格式化或激活，禁止按物理地址写入。若需释放空间，须确认文件仍为未使用的预留文件，且没有挂接设备、活动交换区和待恢复镜像。
+
+### 无挂载恢复卷实验
+
+先按下文编译unlock、resolve和probe-test。需要f2fs-tools、cryptsetup-bin、dmsetup、openssl、jq、e2fsprogs、util-linux和udev，/var/tmp可用空间须超过60GiB，/run须为tmpfs。
+
+```sh
+gcc -O2 -Wall -Wextra -Werror -static -s reserve-android.c -o private/reserve-android
+gcc -O2 -Wall -Wextra -Werror -DPIANO_LOOP_LAB reserve-android.c -o private/loop-map
+sudo bash test-reserve.sh
+```
+
+脚本在44GiB稀疏回环卷中创建F2FS，使用正式预留程序分配16GiB文件，在文件中建立临时LUKS2卷和交换区。实验专用构建只允许在回环设备上输出范围，不进入ZIP。测试卸载F2FS，验证签名和容量后重建只读映射，通过匿名管道解锁并核对交换区。临时密钥留在内存文件系统，退出时清理。该测试只验证普通交换区识别，没有模拟休眠镜像。真实Android还需核对元数据加密层、可靠固定、可信密钥来源、防回滚和镜像完整性。
+
 本机采集使用独立包`private/PianoSwitch-Report-1.1.zip`。仅限rescue位于sda32且挂载到/mnt/rescue的piano平板。Android启动完成后在SukiSU Nova中从本地导入一次，报告写入`/mnt/rescue/Piano-Switch-Report.*`。无需执行按钮或立即重启。检查码2表示休眠条件未满足，采集完整性以报告末行“采集结束”为准。启动计时属性可能缺失，开机后可见的服务不能证明早期解锁成功。
 
 - Android端在构建Visor后用`bash package.sh`生成`private/PianoSwitch.zip`。SukiSU Nova导入不会写EFI。包内的EFI文件仅用于比对。默认执行按钮只检查恢复条件。

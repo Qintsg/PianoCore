@@ -35,3 +35,16 @@ description=导入时保存本机休眠条件报告，无开机任务。
 EOF
 (cd "$temp" && zip -Xq report.zip customize.sh diagnose.sh android-check.sh module.prop LICENSE skip_mount pin-query)
 mv "$temp/report.zip" private/PianoSwitch-Report-1.1.zip
+gcc -O2 -Wall -Wextra -Werror -static -s reserve-android.c -o "$temp/reserve-android"
+install -m 0644 reserve-install.sh "$temp/customize.sh"
+install -m 0755 reserve-run.sh "$temp/"
+cat > "$temp/module.prop" <<'EOF'
+id=piano_switch_space
+name=PianoSwitch Space 16GiB
+version=1.0
+versionCode=1
+author=Qintsg
+description=导入即预留16GiB，重复导入只检查，卸载模块保留文件。无开机任务。
+EOF
+(cd "$temp" && zip -Xq space.zip customize.sh reserve-run.sh reserve-android module.prop LICENSE skip_mount)
+mv "$temp/space.zip" private/PianoSwitch-Space-16GiB.zip
