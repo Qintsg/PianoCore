@@ -11,7 +11,7 @@ make cold ESP_IMAGE="$ESP_IMAGE" ROOT_PARTUUID="$(lsblk -dnro PARTUUID /dev/disk
 bash tests/test-cold.sh "$ESP_IMAGE"
 ```
 
-测试需要可用的sudo权限，复制镜像到`/dev/shm`后使用loop挂载副本，检查替换和两端撤销、暂存中断、启动请求冲突、未知主题和缺少引导文件。它不会写实机EFI分区。可用`BUSYBOX`指定Android所用的ARM64可执行文件，例如`BUSYBOX="$BUSYBOX_PATH" bash tests/test-cold.sh "$ESP_IMAGE"`。测试用普通用户运行该文件，只有挂载和卸载副本需要sudo。
+测试需要可用的非交互式sudo权限，复制镜像到`/dev/shm`后使用loop挂载副本，检查替换和两端撤销、暂存中断、启动请求冲突、未知主题和缺少引导文件。它不会写实机EFI分区。可用`BUSYBOX`指定Android所用的ARM64可执行文件，例如`BUSYBOX="$BUSYBOX_PATH" bash tests/test-cold.sh "$ESP_IMAGE"`。测试用普通用户运行该文件，使用sudo绑定和释放回环设备、挂载和卸载副本。
 
 在本机安装桌面入口前需有systemd-boot-tools、zenity、pkexec、desktop-file-utils和systemd。执行`bash ubuntu/install-cold.sh`。安装器先核对现有同名文件，在临时目录用完整的新配置检查EFI与当前系统，通过后才安装文件，启用`piano-cold-restore.service`，最后安装当前用户的桌面入口。从旧版升级可运行`bash ubuntu/install-cold.sh --previous "$OLD_SWITCH"`，旧目录须包含与在用文件一致的源码和`private/cold/`配置。只检查状态可右键桌面入口选择“只检查切换条件”，或运行`sudo /usr/local/lib/piano-switch/cold-hyperos.sh check`。
 

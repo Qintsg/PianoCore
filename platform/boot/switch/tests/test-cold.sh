@@ -15,13 +15,19 @@ base=$(cd "$(dirname "$0")/.." && pwd -P)
 work=$(mktemp -d /dev/shm/piano-cold.XXXXXXXX)
 esp=$work/esp
 img=$work/loop.img
+loop=
 cleanup() {
     if mountpoint -q "$esp"; then sudo -n umount "$esp" || exit 1; fi
+    if [[ -n $loop ]]; then sudo -n losetup --detach "$loop" || exit 1; fi
     rm -r -- "$work"
 }
 trap cleanup EXIT
 mkdir "$esp" "$work/pkg"
 cp -- "$1" "$img"
+chmod 0600 "$img"
+loop=$(sudo -n losetup --find --show "$img")
+[[ $loop =~ ^/dev/loop[0-9]+$ ]]
+[[ $(losetup --noheadings --output BACK-FILE "$loop") == "$img" ]]
 unzip -q "$base/private/PianoSwitch-Cold-1.1.zip" -d "$work/pkg"
 cd "$work/pkg"
 cmp cold-theme.sh "$base/runtime/cold-theme.sh"
@@ -31,11 +37,9 @@ for name in stock-theme.conf ubuntu-theme.conf profile.sha256; do
     cmp "$name" "$base/private/cold/$name"
 done
 mount_lab() {
-    sudo -n mount -t vfat -o "loop,$1,uid=$UID,umask=077,nosuid,nodev,noexec" "$img" "$esp"
-    local loop
-    loop=$(findmnt -n -o SOURCE --mountpoint "$esp")
-    [[ $loop =~ ^/dev/loop[0-9]+$ ]]
-    [[ $(losetup --noheadings --output BACK-FILE "$loop") == "$img" ]]
+    sudo -n mount -t vfat -o "$1,uid=$UID,umask=077,nosuid,nodev,noexec" "$loop" "$esp"
+    [[ $(findmnt -nro SOURCE --mountpoint "$esp") == "$loop" ]]
+    [[ ,$(findmnt -nro VFS-OPTIONS --mountpoint "$esp"), == *",$1,"* ]]
 }
 android() {
     ASH_STANDALONE=1 "$busybox_bin" sh ./cold-theme.sh "$1" "$esp"
@@ -110,5 +114,7 @@ cp "$work/original" "$theme"
 cmp "$work/menu" "$esp/EFI/visor/boot.conf"
 [[ $(android status) == original ]]
 sudo -n umount "$esp"
+sudo -n losetup --detach "$loop"
+loop=
 fsck.fat -n "$img"
 echo '已验证重挂载、两端撤销、中断、冲突和引导变动拒绝。'

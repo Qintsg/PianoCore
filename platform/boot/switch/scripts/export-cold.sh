@@ -18,8 +18,10 @@ command -v getfattr >/dev/null
 work=$(mktemp -d /run/piano-export.XXXXXXXX)
 dir=$work/volume
 mkdir "$dir"
+loop=
 cleanup() {
     if mountpoint -q "$dir"; then umount "$dir" || exit 1; fi
+    if [[ -n $loop ]]; then losetup --detach "$loop" || exit 1; fi
     rmdir "$dir"
     if [[ -f $work/test.img ]]; then rm "$work/test.img"; fi
     rmdir "$work"
@@ -30,9 +32,12 @@ trap 'exit 1' HUP INT TERM
 case "$1" in
     --test)
         [[ $# == 2 && -f $2 && ! -L $2 && $(stat -c %s "$2") == 134217728 ]]
-        dev=$work/test.img
-        cp --sparse=always -- "$2" "$dev"
-        opts=loop,
+        # 同一个可写回环设备贯穿三次挂载，避免复用尚未释放的只读设备。
+        cp --sparse=always -- "$2" "$work/test.img"
+        chmod 0600 "$work/test.img"
+        loop=$(losetup --find --show "$work/test.img")
+        [[ $(losetup --noheadings --output BACK-FILE "$loop") == "$work/test.img" ]]
+        dev=$loop
         ;;
     --rescue)
         [[ $# == 1 && $(findmnt -nro SOURCE /) == /dev/sda36 ]]
@@ -45,7 +50,6 @@ case "$1" in
         for table in /proc/self/mountinfo /proc/1/mountinfo; do
             awk -v n="$(cat /sys/class/block/sda32/dev)" '$3==n{busy=1} END{exit (!NR || busy)}' "$table"
         done
-        opts=
         ;;
     *) exit 2 ;;
 esac
@@ -63,10 +67,22 @@ check_destination() {
     [[ ! -e $target && ! -L $target && ! -e $tmp && ! -L $tmp ]]
     [[ ! -e $dir/Piano-192.pending && ! -e $dir/Piano-192.verified ]]
 }
-mount -t ext4 -o "${opts}ro,noload,nodev,nosuid,noexec" "$dev" "$dir"
+mount_volume() {
+    local mode=$1
+    local flags=nodev,nosuid,noexec
+    case "$mode" in
+        ro) flags+=,ro,noload ;;
+        rw) flags+=,rw ;;
+        *) exit 2 ;;
+    esac
+    mount -t ext4 -o "$flags" "$dev" "$dir"
+    [[ $(findmnt -nro SOURCE --mountpoint "$dir") == "$dev" ]]
+    [[ ,$(findmnt -nro VFS-OPTIONS --mountpoint "$dir"), == *",$mode,"* ]]
+}
+mount_volume ro
 check_destination
 umount "$dir"
-mount -t ext4 -o "${opts}rw,nodev,nosuid,noexec" "$dev" "$dir"
+mount_volume rw
 check_destination
 cp --attributes-only --preserve=mode,ownership,xattr -- "$ref" "$tmp"
 cat "$src" > "$tmp"
@@ -77,7 +93,7 @@ mv -nT "$tmp" "$target"
 [[ ! -e $tmp ]]
 sync -f "$dir"
 umount "$dir"
-mount -t ext4 -o "${opts}ro,noload,nodev,nosuid,noexec" "$dev" "$dir"
+mount_volume ro
 cmp "$src" "$target"
 [[ $(label "$target") == u:object_r:cache_file:s0 ]]
 umount "$dir"
