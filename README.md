@@ -149,6 +149,33 @@ ufshcd_hba_enable在探测、初始化和控制器复位时均可能执行。钩
 
 实机要求受保护路径在生成休眠镜像前已停止新请求并排空在途请求，恢复后仍保持暂停。必须单独保证读取休眠镜像和授权不依赖受阻路径。仅在本次授权完成、存储密钥已更新且没有其他通路可绕开隔离时才允许恢复原表。用户空间解冻前必须处理授权失败，不能让系统带着无限等待的请求继续运行。实验只验证通过该映射的直接读写，未验证页缓存、丢弃请求、元数据、旁路访问、断电恢复或原厂内联加密。未在实机安装隔离层。
 
+### Android内核休眠隔离补丁
+
+`android-pm-guard.patch`按GPL-2.0-only提供，仅供内核开发。基于[Android 6.6休眠流程](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/kernel/power/hibernate.c)。目前没有可信固件驱动实现，打开CONFIG_PIANO_SLEEP_GUARD会关闭设备的休眠能力。此补丁没有加入SukiSU安装包。不要将实验内核刷入设备。
+
+启用时要求Device Mapper内建，禁用用户空间快照设备和内核自动恢复。仅接受显式设备、零偏移和重启模式。厂商驱动须在内核初始化期间注册长期有效的只读piano_sleep_ops。注册入口不导出给模块。未注册时hibernation_available返回假。授权过程不接受用户空间写入的成功标志。
+
+| 时机 | 内核动作 | 厂商驱动需要保证的条件 |
+| --- | --- | --- |
+| 冻结可冻结线程后、dpm_prepare前 | select_data选择设备，dm_suspend暂停原表并排空已提交请求，持有设备引用 | 镜像、授权服务和故障处理能独立访问。所有受保护读写经过这一映射。prepare再次检查拓扑和本次授权 |
+| 写完镜像后 | seal提交本次镜像的认证信息，保持数据卷暂停 | 授权绑定本机、启动版本、卷身份、镜像内容和防重放计数。只接受完整落盘的镜像 |
+| 新启动内核收到恢复请求时 | authenticate先于swsusp_check，错误向sysfs调用者返回 | 在首次挂载前验证镜像，防止检查后内容被替换。引导端必须在失败时停止后续挂载 |
+| 恢复内核完成设备恢复、解冻进程前 | 检查恢复错误及三类设备恢复失败计数，调用refresh，成功才dm_resume | 从可信端核对本次启动并消费授权，更新元数据、文件加密对象及硬件槽，不能信任镜像中的旧授权 |
+| 原内核取消休眠 | cancel撤销未完成事务后恢复原表 | 只允许原会话回退。无法撤销、提交失败或恢复失败时，quarantine必须保持隔离并转入不可返回的故障处理 |
+
+跨启动的授权状态必须由安全固件管理。新内核中普通内存里的验证结果会被休眠镜像覆盖。KeyMint的[earlyBootEnded](https://android.googlesource.com/platform/hardware/interfaces/+/refs/heads/main/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl)限制早期密钥使用时段。[Resume-on-Reboot](https://source.android.com/docs/core/ota/resume-on-reboot)用于更新重启后的用户数据解锁。两者均未提供本项目需要的镜像授权和恢复内核密钥更新协议。仍需厂商提供支持此流程的可信应用和调用规范。
+
+存在实际死锁风险。冻结期间不能等待vold、Binder服务或受保护映射。若设备恢复回调必须访问暂停的卷，也会阻塞。设备失败计数只能辅助诊断，厂商驱动还须逐项确认密钥可用。目前未验证挂载中的F2FS、缓存回写、旁路访问、设备复位及故障处理。独立镜像路径仍未落实。first-stage.patch继续只读检查，不发起恢复。
+
+在一次性干净的Android 6.6源码副本上，以普通用户执行下列命令。第一个参数是源码目录，第二个参数是原厂内核配置副本。需GNU patch、LLVM、LLD、make和内核编译依赖。脚本使用独立输出目录，不生成可刷写镜像。
+
+```sh
+patch -d "$KERNEL_SRC" -p1 --fuzz=0 --no-backup-if-mismatch < android-pm-guard.patch
+bash test-pm-build.sh "$KERNEL_SRC" "$PIANO_CONFIG"
+```
+
+本机A槽内核为6.6.118。使用其配置，在[Android 6.6.111通用内核源码](https://github.com/aosp-mirror/kernel_common/tree/e148935a1d484f8a9a0742acbb22ca966f8067df)上分别关闭和开启补丁，编译休眠、交换区、快照、设备电源管理和Device Mapper对象。已检查部分链接及缺少授权驱动时的条件分支。完整内核链接、原厂模块兼容性和实机恢复尚未验证。
+
 ### 不改变分区表时的存储安排
 
 Ubuntu只管理自己的文件。Android侧待验证的方案是在本机userdata内通过[AOSP ImageManager](https://android.googlesource.com/platform/system/core/+/f106650b04706705683f60ca4fc4cbfad0f8fb05/fs_mgr/libfiemap/image_manager.cpp)创建固定镜像，使用独立加密映射。这样两套系统都不需要写入另一套系统的文件系统。当前工具不创建该镜像。

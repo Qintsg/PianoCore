@@ -1,0 +1,325 @@
+diff -urN orig/include/linux/piano_sleep.h edit/include/linux/piano_sleep.h
+--- orig/include/linux/piano_sleep.h
++++ edit/include/linux/piano_sleep.h
+@@ -0,0 +1,35 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * 项目 PianoSwitch
++ * 文件 include/linux/piano_sleep.h
++ * 作者 Codex
++ * 日期 2026-12-28
++ * 仅供内建的厂商可信服务驱动注册。接口不传递明文密钥。
++ */
++#ifndef _LINUX_PIANO_SLEEP_H
++#define _LINUX_PIANO_SLEEP_H
++
++#include <linux/init.h>
++#include <linux/types.h>
++
++struct mapped_device;
++
++struct piano_sleep_ops {
++	/* 返回受保护设备。必须确认镜像路径独立，所有数据访问均经过此设备。 */
++	int (*select_data)(dev_t image, dev_t *data);
++	/* 映射暂停后核验拓扑、授权和本次事务。失败时不得遗留有效票据。 */
++	int (*prepare)(struct mapped_device *data, dev_t image);
++	/* 镜像写完后提交认证信息。 */
++	int (*seal)(dev_t image);
++	/* 普通启动内核在首次检查卷头之前核验镜像并保留一次性授权。 */
++	int (*authenticate)(dev_t image);
++	/* 恢复内核从可信端重新取得本次授权，核验全部密钥更新后消费票据。 */
++	int (*refresh)(struct mapped_device *data);
++	/* 原内核放弃本次休眠，撤销所有未完成的授权。 */
++	int (*cancel)(void);
++	/* 恢复失败时保持设备隔离，转入厂商的不可返回故障处理路径。 */
++	void (*quarantine)(int error) __noreturn;
++};
++
++int __init piano_sleep_register(const struct piano_sleep_ops *ops);
++#endif
+diff -urN orig/kernel/power/Kconfig edit/kernel/power/Kconfig
+--- orig/kernel/power/Kconfig
++++ edit/kernel/power/Kconfig
+@@ -82,7 +82,7 @@
+
+ config HIBERNATION_SNAPSHOT_DEV
+ 	bool "Userspace snapshot device"
+-	depends on HIBERNATION
++	depends on HIBERNATION && !PIANO_SLEEP_GUARD
+ 	default y
+ 	help
+ 	  Device used by the uswsusp tools.
+@@ -92,6 +92,13 @@
+
+ 	  If in doubt, say Y.
+
++config PIANO_SLEEP_GUARD
++	bool "PianoSwitch Android 6.6 experimental hibernation guard"
++	depends on HIBERNATION && BLK_DEV_DM=y
++	help
++	  仅用于离线研究。需要内建的厂商授权驱动，否则禁用休眠。
++	  仅允许独立镜像设备、零偏移和重启模式。
++
+ config PM_STD_PARTITION
+ 	string "Default resume partition"
+ 	depends on HIBERNATION
+diff -urN orig/kernel/power/hibernate.c edit/kernel/power/hibernate.c
+--- orig/kernel/power/hibernate.c
++++ edit/kernel/power/hibernate.c
+@@ -47,6 +47,10 @@
+ sector_t swsusp_resume_block;
+ __visible int in_suspend __nosavedata;
+
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++#include "piano_sleep.h"
++#endif
++
+ enum {
+ 	HIBERNATION_INVALID,
+ 	HIBERNATION_PLATFORM,
+@@ -87,6 +91,10 @@
+
+ bool hibernation_available(void)
+ {
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	if (!piano_ops)
++		return false;
++#endif
+ 	return nohibernate == 0 &&
+ 		!security_locked_down(LOCKDOWN_HIBERNATION) &&
+ 		!secretmem_active() && !cxl_mem_active();
+@@ -337,6 +345,9 @@
+ 		pr_err("Error %d creating image\n", error);
+
+ 	if (!in_suspend) {
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++		piano_restored = true;
++#endif
+ 		events_check_enabled = false;
+ 		clear_or_poison_free_pages();
+ 	}
+@@ -401,9 +412,17 @@
+ 		goto Thaw;
+ 	}
+
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	error = piano_pause_data();
++	if (error)
++		goto Thaw;
++#endif
+ 	error = dpm_prepare(PMSG_FREEZE);
+ 	if (error) {
+ 		dpm_complete(PMSG_RECOVER);
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++		piano_finish_data(false, error);
++#endif
+ 		goto Thaw;
+ 	}
+
+@@ -744,6 +763,13 @@
+ 	}
+
+ 	pr_info("hibernation entry\n");
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	if (hibernation_mode != HIBERNATION_REBOOT) {
++		hibernate_release();
++		error = -EOPNOTSUPP;
++		goto Unlock;
++	}
++#endif
+ 	pm_prepare_console();
+ 	error = pm_notifier_call_chain_robust(PM_HIBERNATION_PREPARE, PM_POST_HIBERNATION);
+ 	if (error)
+@@ -763,6 +789,9 @@
+ 	if (error)
+ 		goto Thaw;
+
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	piano_restored = false;
++#endif
+ 	error = hibernation_snapshot(hibernation_mode == HIBERNATION_PLATFORM);
+ 	if (error || freezer_test_done)
+ 		goto Free_bitmaps;
+@@ -780,6 +809,13 @@
+ 		pm_pr_dbg("Writing hibernation image.\n");
+ 		error = swsusp_write(flags);
+ 		swsusp_free();
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++		if (!error) {
++			error = piano_ops->seal(swsusp_resume_device);
++			if (error)
++				piano_ops->quarantine(error);
++		}
++#endif
+ 		if (!error) {
+ 			if (hibernation_mode == HIBERNATION_TEST_RESUME)
+ 				snapshot_test = true;
+@@ -793,6 +829,9 @@
+ 	}
+
+  Free_bitmaps:
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	piano_finish_data(piano_restored, error);
++#endif
+ 	free_basic_memory_bitmaps();
+  Thaw:
+ 	unlock_device_hotplug();
+@@ -957,6 +996,15 @@
+ 	pm_pr_dbg("Looking for hibernation image.\n");
+
+ 	mutex_lock(&system_transition_mutex);
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	if (!piano_ops || !swsusp_resume_device || swsusp_resume_block) {
++		error = -EPERM;
++		goto Unlock;
++	}
++	error = piano_ops->authenticate(swsusp_resume_device);
++	if (error)
++		goto Unlock;
++#endif
+ 	error = swsusp_check(true);
+ 	if (error)
+ 		goto Unlock;
+@@ -1020,6 +1068,10 @@
+  */
+ static int __init software_resume_initcall(void)
+ {
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	/* 仅允许早期受信任客户端显式提交恢复请求。 */
++	return 0;
++#endif
+ 	/*
+ 	 * If the user said "noresume".. bail out early.
+ 	 */
+@@ -1177,8 +1229,11 @@
+ 	dev_t dev;
+ 	int error;
+
+-	if (!hibernation_available())
++	if (!hibernation_available()) {
++		if (IS_ENABLED(CONFIG_PIANO_SLEEP_GUARD))
++			return -EPERM;
+ 		return n;
++	}
+
+ 	if (len && buf[len-1] == '\n')
+ 		len--;
+@@ -1215,7 +1270,9 @@
+ 	pm_pr_dbg("Configured hibernation resume from disk to %u\n",
+ 		  swsusp_resume_device);
+ 	noresume = 0;
+-	software_resume();
++	error = software_resume();
++	if (IS_ENABLED(CONFIG_PIANO_SLEEP_GUARD) && error)
++		return error;
+ 	return n;
+ }
+
+diff -urN orig/kernel/power/piano_sleep.h edit/kernel/power/piano_sleep.h
+--- orig/kernel/power/piano_sleep.h
++++ edit/kernel/power/piano_sleep.h
+@@ -0,0 +1,104 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * 项目 PianoSwitch
++ * 文件 kernel/power/piano_sleep.h
++ * 作者 Codex
++ * 日期 2026-12-28
++ * Android 6.6实验内核专用。由hibernate.c包含，事务受系统休眠锁保护。
++ */
++#ifndef _POWER_PIANO_SLEEP_H
++#define _POWER_PIANO_SLEEP_H
++
++#include <linux/device-mapper.h>
++#include <linux/piano_sleep.h>
++
++static const struct piano_sleep_ops *piano_ops __ro_after_init;
++static struct mapped_device *piano_data;
++static bool piano_restored;
++static int piano_failed, piano_early, piano_noirq;
++
++int __init piano_sleep_register(const struct piano_sleep_ops *ops)
++{
++	if (!ops || !ops->select_data || !ops->prepare || !ops->seal ||
++	    !ops->authenticate || !ops->refresh || !ops->cancel || !ops->quarantine)
++		return -EINVAL;
++
++	if (piano_ops)
++		return -EBUSY;
++	piano_ops = ops;
++	return 0;
++}
++
++static void piano_release_data(void)
++{
++	int ret = dm_resume(piano_data);
++
++	if (ret)
++		piano_ops->quarantine(ret);
++	dm_put(piano_data);
++	piano_data = NULL;
++}
++
++static int piano_pause_data(void)
++{
++	dev_t data = 0;
++	int ret;
++
++	if (!piano_ops || !swsusp_resume_device || swsusp_resume_block)
++		return -EPERM;
++	if (piano_data)
++		piano_ops->quarantine(-EBUSY);
++
++	ret = piano_ops->select_data(swsusp_resume_device, &data);
++	if (ret)
++		return ret;
++	if (!data || data == swsusp_resume_device)
++		return -EINVAL;
++	piano_data = dm_get_md(data);
++	if (!piano_data)
++		return -ENODEV;
++
++	/* 保留原映射表，排空已提交请求。此时用户进程与可冻结线程均已冻结。 */
++	ret = dm_suspend(piano_data, 0);
++	if (ret) {
++		dm_put(piano_data);
++		piano_data = NULL;
++		return ret;
++	}
++
++	ret = piano_ops->prepare(piano_data, swsusp_resume_device);
++	if (ret) {
++		piano_release_data();
++		return ret;
++	}
++	piano_failed = suspend_stats.failed_resume;
++	piano_early = suspend_stats.failed_resume_early;
++	piano_noirq = suspend_stats.failed_resume_noirq;
++	return 0;
++}
++
++static void piano_finish_data(bool restored, int error)
++{
++	int ret;
++
++	if (!piano_data) {
++		if (restored)
++			piano_ops->quarantine(-ENODEV);
++		return;
++	}
++	if (restored) {
++		if (error)
++			piano_ops->quarantine(error);
++		if (piano_failed != suspend_stats.failed_resume ||
++		    piano_early != suspend_stats.failed_resume_early ||
++		    piano_noirq != suspend_stats.failed_resume_noirq)
++			piano_ops->quarantine(-EIO);
++		ret = piano_ops->refresh(piano_data);
++	} else {
++		ret = piano_ops->cancel();
++	}
++	if (ret)
++		piano_ops->quarantine(ret);
++	piano_release_data();
++}
++#endif
