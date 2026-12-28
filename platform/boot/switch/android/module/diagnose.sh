@@ -26,6 +26,7 @@ echo "报告 $report"
     done
     echo 'init启动计时原值，阶段耗时和服务启动时间需分开解读'
     getprop | awk -F'[][]' '$2 ~ /^ro\.boottime\./ && tolower($2) ~ /keymint|keymaster|qsee|vold|keystore|first_stage_mount|rpmb|smcinvoke/ && $4 ~ /^[0-9]+$/ {print $2,$4}'
+    "$bb" sh ./ufs-report.sh
     rc=0
     "$bb" sh ./android-check.sh || rc=$?
     echo "检查退出码 $rc"

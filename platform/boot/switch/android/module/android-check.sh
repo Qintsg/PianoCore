@@ -38,12 +38,22 @@ block() {
     errors=$((errors + 1))
 }
 [ -b /dev/block/by-name/sunuefi_esp ] || block '缺少EFI分区'
+[ -e /sys/power/piano_resume ] || block '缺少受保护的早期恢复入口'
+if ! IFS= read -r offset < /sys/power/resume_offset || [ "$offset" != 0 ]; then
+    block '恢复卷要求零偏移'
+fi
 grep -qw disk /sys/power/state || block '内核未提供磁盘休眠'
 grep -qw reboot /sys/power/disk || block '休眠后不能重启'
-[ "$(cat /sys/power/resume)" != 0:0 ] || block '缺少恢复设备'
-awk 'NR>1 && $1 !~ /zram/ {ok=1} END {exit !ok}' /proc/swaps || block '缺少持久交换区'
-[ -r /dev/.piano-resume ] && [ "$(cat /dev/.piano-resume)" = "$(cat /sys/power/resume)" ] ||
+marker=/dev/.piano-resume
+if ! IFS= read -r resume < /sys/power/resume ||
+    ! printf '%s\n' "$resume" | grep -Eq '^[1-9][0-9]*:(0|[1-9][0-9]*)$' ||
+    [ ! -d "/sys/dev/block/$resume" ]; then
+    block '缺少有效的恢复设备'
+elif [ ! -f "$marker" ] || [ -L "$marker" ] || [ ! -r "$marker" ] ||
+    ! printf '%s\n' "$resume" | cmp -s - "$marker"; then
     block '未确认早期启动已识别当前恢复卷'
+fi
+awk 'NR>1 && $1 !~ /zram/ {ok=1} END {exit !ok}' /proc/swaps || block '缺少持久交换区'
 for file in /mnt/vendor/persist/sunuefi/storage/grow.pending \
             /mnt/vendor/persist/sunuefi/storage/grow.attempt \
             /data/adb/piano-sunuefi/storage/android-expansion.json; do

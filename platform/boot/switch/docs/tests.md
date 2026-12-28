@@ -43,6 +43,25 @@ sudo bash tests/test-ubuntu-early.sh
 
 在Ubuntu安装f2fs-tools、e2fsprogs和util-linux后可运行`sudo bash tests/test-pin.sh`。脚本在/run的临时F2FS回环卷上固定128MiB文件，写入三个位置，卸载后重新只读挂载，比较固定标记、文件范围和样本内容。测试不接触Android分区，不证明Android的加密映射能在首次挂载前重建。
 
+## UFS电源目标
+
+`busybox sh android/module/ufs-report.sh`读取[系统休眠与运行时电源目标](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/ufs/core/ufs-sysfs.c)。本机Ubuntu用sh与BusyBox分别读到系统目标为`SLEEP`和`HIBERN8`。从实际构建的报告ZIP中取出脚本再运行，strace只观察到读取属性和写入标准输出。从报告包取出的设备号检查在Ubuntu的实际`/sys/power/resume`为`0:0`时，用sh和BusyBox都会拒绝继续。Android系统自己的配置还需单独确认。
+
+## Android 17首次挂载前的入口
+
+准备Android 17的两份源码副本。`ANDROID_CORE`指向[system/core](https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/init/first_stage_init.cpp)中包含`init/`的目录，`ANDROID_FS_MGR`指向[system/fs/fs_mgr](https://android.googlesource.com/platform/system/fs/fs_mgr/+/157112fcbaa00b6e84c63146cfde249c56cd652c/libdm/include/libdm/dm.h)中包含`libdm/`的目录。两条链接固定了测试所用的提交。
+
+ARM64 Ubuntu还需安装支持C++20的G++或Clang++、dpkg-dev、strace、libselinux1-dev、android-libbase和相应的开发头文件。头文件不在默认位置时设置`ANDROID_HEADERS`，目录内应有`android-base/file.h`。
+
+```sh
+bash tests/test-guarded-init.sh "$ANDROID_CORE" "$ANDROID_FS_MGR"
+CXX=clang++ bash tests/test-guarded-init.sh "$ANDROID_CORE" "$ANDROID_FS_MGR"
+```
+
+脚本把[补丁](../android/early/guarded-resume.patch)应用到`first_stage_init.cpp`与`first_stage_mount_android.cpp`的临时副本，用AOSP头文件检查[设备初始化调用](../src/piano_device.h)，再用libbase编译和链接[恢复入口](../src/piano_resume.h)的拒绝测试。在ARM64 Ubuntu上用G++和Clang++分别通过了普通用户进程的拒绝测试。strace未观察到电源接口、块设备、恢复目录和诊断标记的访问。测试未链接Android的libdm与完整init，也未以PID 1运行。尚未验证首次挂载、授权成功或镜像恢复。
+
+[Android内核测试](kernel.md)单独检查保护选项开启、关闭时的对象和部分链接。[GKI测试](../../../kernel/android/gki.md)检查原厂依赖、控制器调用关系、BTF布局及完整内核产物。
+
 ## 内核读写隔离
 
 `sudo bash tests/test-io-gate.sh`只在/run的tmpfs中创建96MiB回环卷。需要Ubuntu的gnudd、cryptsetup、dmsetup、util-linux、procps、udev和cmp。脚本不接收设备路径。临时LUKS2密钥仅用于检测口令成功或失败，底层加密卷已解锁。上层线性映射独立控制请求通行。没有挂载文件系统、激活交换区或进入休眠。

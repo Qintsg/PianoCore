@@ -32,7 +32,7 @@ PianoCore基于[yzddmr6的Ubuntu移植项目](https://github.com/yzddmr6/xiaomip
 | Gunyah | Ubuntu启动时能取得资源管理器信息，驱动曾创建设备节点 | 9216MiB来宾在`MEM_ACCEPT`阶段返回`0x9` |
 | 触控笔、键盘和触控板 | 焦点触控笔Pro可登记和移动，键盘与触控板可用 | Codex部分区域点击、键盘重连认证 |
 | 侧边指纹 | Android驱动对象已部分链接 | Ubuntu尚未发现指纹设备 |
-| 保留应用的切换 | 临时加密卷、离线映射及部分内核对象已测试 | QTEE跨启动授权、UFS模块兼容性、两端实机恢复 |
+| 保留应用的切换 | 临时加密卷、离线映射、[Android内核链接与两槽UFS接口检查](platform/kernel/android/gki.md) | QTEE跨启动授权、小米存储配置和两端实机恢复 |
 
 交替休眠默认关闭。分区调整已暂停。[正常重启切换](platform/boot/switch/docs/cold.md)无需改变分区大小，也不依赖实验内核。
 

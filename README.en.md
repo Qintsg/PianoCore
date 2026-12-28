@@ -34,7 +34,7 @@ The [upstream support matrix](docs/UBUNTU.en.md#hardware-support) covers the dis
 | Gunyah | Ubuntu receives resource manager data and the driver has created a device node. | A 9216MiB guest returned `0x9` at `MEM_ACCEPT` |
 | Pen, keyboard and touchpad | The Focus Pen Pro registers and tracks movement. Keyboard and touchpad input work. | Some clicks in Codex and keyboard authentication on reconnect |
 | Side fingerprint reader | Android driver objects linked in a partial build. | Ubuntu has yet to enumerate the reader |
-| Preserving applications | Temporary encrypted volumes, offline mappings and selected kernel objects were tested. | Cross-boot QTEE authorization, UFS module compatibility and real resume on both systems |
+| Preserving applications | Tested temporary encrypted volumes and offline mappings. [Linked an Android kernel and checked UFS interfaces for both slots](platform/kernel/android/gki.md). | Cross-boot QTEE authorization, Xiaomi storage configuration and device resume on both systems |
 
 Hibernation experiments are disabled by default. Partition resizing is on hold. [Normal reboot switching](platform/boot/switch/docs/cold.md) uses the existing partitions and kernels.
 

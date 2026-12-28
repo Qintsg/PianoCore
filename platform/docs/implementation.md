@@ -42,7 +42,7 @@ HyperOS和Ubuntu均可通过手动点选Visor菜单进入。最近一次往返�
 
 正常重启会关闭应用。判断自动往返是否成功，需要同时看到发起端读回目标、固件自动选择、目标系统完成启动以及菜单恢复。单次服务退出成功只说明服务完成了当次工作。检查入口和日志位置见[切换说明](../boot/switch/docs/cold.md)。
 
-## 2026-12-28 · 交替休眠
+## 2026-12-28至29日 · 交替休眠
 
 ### 独立存储和早期映射
 
@@ -58,11 +58,15 @@ HyperOS和Ubuntu均可通过手动点选Visor菜单进入。最近一次往返�
 
 ### 原厂授权与Android内核
 
-[早期驱动检查](../boot/switch/docs/qtee.md)确认普通启动的依赖还涉及`qseecom_proxy`、`si_core_module`、`mem_object`和`smcinvoke_dlkm`。Recovery清单包含四项。A槽声明KeyMint V3，开机后能发现服务。尚未确认首次挂载`/data`前的原厂授权接口，也未验证恢复内核能重新取得本次启动有效的存储授权。
+[早期驱动检查](../boot/switch/docs/qtee.md)对A、B槽的vendor ramdisk副本应用了同一补丁。普通清单需补`qseecom_proxy`、`si_core_module`、`mem_object`和`smcinvoke_dlkm`，Recovery清单已有四项。A槽声明KeyMint V3，常规封装转换由vold通过Keystore2请求，尚未确认首次挂载前可用的厂商休眠授权接口。
 
-[小米公开源码](../kernel/android/)为6.6.57。补入`hwid`后，七处调用者可编译，`mi_fp.o`部分链接成功。`hwid`的九个导出符号和`qcom_ice`的九个导出符号版本与A槽模块匹配。`ufshcd_qti_hba_init_crypto_capabilities`仍有版本差异，完整兼容性检查未通过。
+[Android 17实验入口](../boot/switch/android/early/guarded-resume.patch)检查已建立的活动映射，用本轮设备号初始化节点，在`/metadata`检查和挂载前提交恢复请求。两份AOSP源码副本已应用补丁，G++和Clang++在普通进程中都验证了入口拒绝路径。没有构建完整Android系统或安装实验init。
 
-[休眠保护补丁](../boot/switch/docs/kernel.md)在小米源码上分别关闭和开启保护选项进行对象编译和部分链接。缺少可信授权驱动时，实验路径拒绝休眠。现有结果未覆盖原厂控制器恢复、并发设备访问和实机断电恢复。实验内核没有部署到平板。
+[小米公开源码](../kernel/android/)为6.6.57。补入`hwid`后，七处调用者可编译，`mi_fp.o`部分链接成功。`hwid`和`qcom_ice`各九个导出符号版本与A槽模块匹配。`ufshcd_qti_hba_init_crypto_capabilities`存在版本差异，保留同槽原厂UFS模块。
+
+[6.6.118通用内核实验](../kernel/android/gki.md)使用A槽配置编译内核及96个模块。9314个公开符号、两槽各48个关键模块的导入和31个相关结构的直接布局均通过检查。A槽基础镜像扩大检查覆盖556个模块。原厂和实验构建的96个系统模块分别通过各自内核的模块证书验证。原厂UFS主机私有区的分配量与内建类型大小相差40字节，保护逻辑通过SCSI主机识别归属。
+
+[休眠保护](../boot/switch/docs/kernel.md)在两套源码上都通过启用和禁用配置的对象编译与部分链接。原厂驱动的Hibern8唤醒分支可能跳过密钥钩子，实验内核要求生成镜像前确认链路已关闭。在停止其他CPU后和恢复放行前，内核会检查隔离层是否还有排队的请求。恢复时还需独立验证[所有旧密钥引用](../boot/switch/docs/qtee.md#恢复后第一次读写会用到哪些密钥)、新授权和控制器。缺少厂商驱动时禁止休眠。五项存储配置、设备实际加载、真实授权和断电恢复仍待验证。
 
 ## 2026-12-28 · 存储演练
 

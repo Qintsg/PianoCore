@@ -7,7 +7,7 @@
 | 工作 | PianoCore维护目录 | 发行版或配套项目 |
 | --- | --- | --- |
 | Ubuntu内核版本、配置和设备树 | [kernel](kernel/) | [版本记录](../kernel/source.json) · [构建脚本](../tools/build-kernel.sh) · [linux-sm8750](https://github.com/yzddmr6/linux-sm8750) |
-| Android内核与硬件标识 | [kernel/android](kernel/android/) | [小米公开源码对应版本](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71) |
+| Android内核与硬件标识 | [kernel/android](kernel/android/) | [原厂UFS、QTEE和GKI实验](kernel/android/gki.md) · [小米公开源码对应版本](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71) |
 | 外设、侧边指纹 | [devices](devices/) | [设备包](../device/) · [固件及来源](../firmware/) |
 | Gunyah宿主引导、来宾固件 | [virtualization](virtualization/) | [虚拟化设备包](../device/virtualization/) · [构建说明](../docs/BUILD-VIRTUALIZATION.md) |
 | Visor启动、PianoSwitch | [boot](boot/) | [发行版启动工具](../device/boot/) |

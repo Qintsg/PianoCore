@@ -17,6 +17,8 @@ bash tests/test-esp.sh /path/to/esp.img
 
 本机采集使用独立包`private/PianoSwitch-Report-1.1.zip`。仅限rescue位于sda32且挂载到/mnt/rescue的piano平板。Android启动完成后在SukiSU Nova中从本地导入一次，报告写入`/mnt/rescue/Piano-Switch-Report.*`。无需执行按钮或立即重启。检查码2表示休眠条件未满足，采集完整性以报告末行“采集结束”为准。启动计时属性可能缺失，开机后可见的服务不能证明早期解锁成功。
 
+当前源码构建的报告包还运行[UFS只读检查](../android/module/ufs-report.sh)，打印平台驱动归属、系统休眠和运行时休眠的电源目标。`spm_target_link_state=HIBERN8`表示配置允许直接唤醒。即便显示`OFF`，也要在设备冻结后确认实际链路。报告不会改电源参数或请求可信授权。
+
 - Android端在构建Visor后用`bash scripts/package.sh`生成`private/PianoSwitch.zip`。SukiSU Nova导入不会写EFI。包内的EFI文件仅用于比对。默认执行按钮只检查恢复条件。
 - Ubuntu端用`sudo bash ubuntu/ubuntu-check.sh`检查启动项、交换区和logind状态。返回2表示仍有阻碍。检测到等待中的进程时需要复查是否持续阻塞。
 
@@ -36,7 +38,7 @@ ext4可能将预分配范围标为unwritten。绕过文件系统写入不能让e
 
 ## 交替休眠实验
 
-`runtime/switch.sh`默认仅检查。实验路径要求两端各有独立的LUKS映射卷、稳定的早期解锁和恢复参数、足够的剩余交换空间及配套Visor。Android需要在[first stage init](https://android.googlesource.com/platform/system/core/+/android16-release/init/first_stage_init.cpp)尝试恢复之前建立映射。普通模块启动时已经错过这个时机。当前包不包含早期解锁程序，也不会创建恢复卷。
+`runtime/switch.sh`默认仅检查。实验路径要求两端各有独立的LUKS映射卷、稳定的早期解锁和恢复参数、足够的剩余交换空间及配套Visor。Android需要在[first stage init](https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/init/first_stage_init.cpp)尝试恢复之前建立映射。[Android检查脚本](../android/module/android-check.sh)还要求专用内核入口、零偏移和本次启动记录。它仅检查可见条件，不能申请授权。普通模块启动时已经错过首次挂载前的时机。当前包不包含早期解锁程序，也不会创建恢复卷。
 
 只有两端分别通过实际休眠、恢复、解锁和外设测试后，才可由维护者在受保护的安装目录登记本机验证记录。模块不提供该记录。实验路径会登记一次性目标、卸载EFI、请求内核写盘后重启，并在恢复或休眠调用失败返回时尝试清理。该路径直接调用内核，缺少桌面休眠钩子及Android锁屏联动，异常断电后也可能残留请求。不得用于日常设备。详见[内核休眠注意事项](https://docs.kernel.org/power/swsusp.html)。
 
