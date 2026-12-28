@@ -95,6 +95,31 @@ uv run audit-ice.py vendorfs lib/modules dlkm > report.json
 
 恢复内核必须在放行普通读写前确认元数据和所有活动文件加密密钥的封装有效，包括当时未驻留硬件槽的密钥。若启动后封装失效，需要厂商支持的重新授权与更新机制，覆盖内核持有的密钥对象和硬件槽。任一环节未确认时禁止发起恢复。用户空间重启KeyMint无法替代这一步。
 
+### 跨启动重新授权与UFS钩子的边界
+
+用普通用户检查同一槽位的原厂文件。策略来自odm的/etc/selinux，驱动来自vendor ramdisk。需要SETools、uv和Python 3.11以上版本。
+
+```sh
+bash audit-storage-policy.sh odm/etc/selinux/precompiled_sepolicy
+uv run audit-ufs-hook.py lib/modules/ufs_qcom.ko
+```
+
+本机A槽预编译策略中，只有vold对vold_key有convert_storage_key_to_ephemeral权限。keystore能查找KeyMint服务。init没有查到对应授权。离线策略不能证明首次挂载时策略已加载，也不覆盖运行时修改。
+
+[AOSP vold](https://android.googlesource.com/platform/system/vold/+/refs/heads/android16-release/Keystore.cpp)把长期封装交给[Keystore2](https://android.googlesource.com/platform/system/security/+/refs/heads/android16-release/keystore2/src/security_level.rs)检查权限，再调用KeyMint。旧的每次启动封装不满足输入条件。原厂服务导出方法不代表可信应用接受休眠恢复请求。尚未确认无挂载时的长期封装来源、用户凭据授权和防重放机制。恢复用户凭据加密数据仍须满足[用户解锁条件](https://android.googlesource.com/platform/system/vold/+/refs/heads/android16-release/FsCrypt.cpp)。
+
+audit-ufs-hook.py使用pyelftools和Capstone检查原厂ARM64驱动的重定位、回调返回值和分支汇合点。只识别本机验证过的编译形式。输出中的调用方为直接引用，不能证明每次恢复都经过钩子。
+
+| 回调写入的err | 本机ufshcd_crypto_enable的行为 |
+| --- | --- |
+| -EOPNOTSUPP（-95） | 调用blk_crypto_reprogram_all_keys |
+| 0 | 跳过通用调用 |
+| 其他错误 | 同样跳过通用调用，错误没有向上传递 |
+
+ufshcd_hba_enable在探测、初始化和控制器复位时均可能执行。钩子只能用于已获授权后的槽位重编程，不能据此判断本次属于休眠恢复。不得在回调内等待依赖同一UFS设备的用户空间服务。
+
+恢复必须在存储请求仍被阻止时完成授权与密钥对象更新。[dm-default-key](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/drivers/md/dm-default-key.c)和[fscrypt](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/fs/crypto/inline_crypt.c)各自持有密钥对象。只更新已占用的槽位会遗漏后续分配使用的对象。控制器恢复路径还必须独立检查更新结果，失败时不得放行读写。当前缺少厂商提供的恢复授权接口和能够传播失败的实机恢复路径，保持自动恢复关闭。
+
 ### 不改变分区表时的存储安排
 
 Ubuntu只管理自己的文件。Android侧待验证的方案是在本机userdata内通过[AOSP ImageManager](https://android.googlesource.com/platform/system/core/+/f106650b04706705683f60ca4fc4cbfad0f8fb05/fs_mgr/libfiemap/image_manager.cpp)创建固定镜像，使用独立加密映射。这样两套系统都不需要写入另一套系统的文件系统。当前工具不创建该镜像。
