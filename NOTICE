@@ -518,3 +518,30 @@ RPMB listener is read only (UFS counter and data reads; no eMMC device).
 generated/: generated from that commit's listenercbo IDL by mink-idl-compiler.
 devauth.mbn: the stock devauth trusted application, unmodified; stock payload
 policy as in firmware/README.md.
+
+PianoCore platform additions
+----------------------------
+The platform/ directory is maintained by Qintsg. Original integration code
+uses the MIT licence in LICENSE, subject to the exceptions below. These
+additions are separate from the distribution packages and release images.
+
+- platform/boot/switch: Qintsg/PianoSwitch, imported with its original Git
+  history through 30eec27a11679ce05a0c46a22ae53e742e8a2525. The archived
+  source is accessible in this repository at
+  https://github.com/Qintsg/PianoCore/tree/30eec27a11679ce05a0c46a22ae53e742e8a2525
+  MIT, see platform/boot/switch/LICENSE. The Visor Boot Manager changes
+  target IO-ZetZor/Visor-BootManager 71a05b5945e37903cfeeaf69c76220fdf5861ac9.
+  Visor material retains BSD-2-Clause, see uefi/Visor-LICENSE.txt there.
+  Linux patches use GPL-2.0-only. Android init changes retain Apache-2.0.
+- platform/virtualization/gunyah: Qintsg's Piano handoff code and a matching
+  AArch64 EFI application. GNU-EFI 4.0.0, musl 1.2.5 and libfdt 1.7.2
+  notices are in the adjacent licenses directory. PianoLog.h comes from
+  xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi at
+  c8ebf96d40573a3dc732aa79621ea673933bfeba. The test reads a reference DTB
+  from slwyts/Project-SunUEFI at 62434e5ebb1a2cdbc0ecaa6193fab34347402c5b.
+  Neither input is distributed as a separate file.
+- platform/virtualization/edk2: the unmodified AArch64 guest firmware from
+  yzddmr6/GunyahVM v1.8.0, matching tools/windows.lock.json. TianoCore edk2
+  b7a715f7c03c45c6b4575bf88596bfd79658b8ce and Droid-VM/edk2-gunyah
+  90c4d52c7d11485318bbb4fb9291a15ea1550ab2, with the VirtioBlk DMA patch.
+  See firmware.fd.license and licenses/ in that directory.

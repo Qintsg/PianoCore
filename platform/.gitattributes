@@ -1,0 +1,4 @@
+# 补丁上下文的首字符是格式的一部分。EFI和来宾固件按二进制处理。
+*.patch whitespace=-blank-at-eol,-space-before-tab
+*.efi binary
+*.fd binary

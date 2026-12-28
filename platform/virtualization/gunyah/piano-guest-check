@@ -1,0 +1,13 @@
+#!/usr/bin/dash
+# 描述：仅在测试来宾中报告内核版本和CPU架构，等待宿主结束测试。
+# 项目：Piano Gunyah
+# 文件：piano-guest-check
+# 作者：Codex
+# 日期：2026-12-27
+set -eu
+[ "$$" = 1 ]
+arch=$(/usr/bin/uname -m)
+release=$(/usr/bin/uname -r)
+[ "$arch" = aarch64 ]
+printf 'PIANO_GUEST_RUNNING %s %s\n' "$arch" "$release"
+exec /usr/bin/sleep 180
