@@ -132,6 +132,23 @@ ufshcd_hba_enable在探测、初始化和控制器复位时均可能执行。钩
 2. 诊断构建须从启动开始禁用休眠。通用内核的nohibernate参数使hibernation_available返回假，同时限制自动恢复、sysfs和[/dev/snapshot](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/kernel/power/user.c)。noresume只限制自动恢复。两者都不保护普通挂载，不能在有待恢复镜像时直接冷启动。未改动本机参数。
 3. 完成镜像切换后，[设备电源管理层](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/drivers/base/power/main.c)会记录设备恢复错误并继续处理其他设备。必须在已休眠的内核里预先实现对受保护请求的拦截，在首次放行前核对授权、密钥对象和硬件槽。失败时保持拦截，禁止普通挂载和日志回放。不能冻结整台UFS控制器后等待同一控制器提供授权数据。尚无本机可验证的授权提供方，未部署内核改动。
 
+### 厂商服务与恢复期间的读写隔离
+
+用普通用户运行`uv run audit-services.py 目录`。目录中的vendor、odm、system_ext分别存放三份原厂镜像的etc目录内容。每份镜像的bin和lib64分别放在同级的分区名加`-bin`和`-libs`目录。另需解出的boot/kernel、Python 3.11以上版本和GNU grep。只扫描可信副本，跳过软链接。
+
+本机A槽共检查136个VINTF XML、250个rc普通文件和bin、lib64下3387个普通文件。QTEEConnector存在客户端库和策略标签，检查范围内没有发现对应的服务声明。KeyMint和qseecomd的rc会在hiberExit时重启服务，未在上述二进制目录中定位到事件发送方。静态搜索不覆盖动态生成的名称、其他分区和可信固件内部协议。
+
+`sudo bash test-io-gate.sh`只在/run的tmpfs中创建96MiB回环卷。需要Ubuntu的gnudd、cryptsetup、dmsetup、util-linux、procps、udev和cmp。脚本不接收设备路径。临时LUKS2密钥仅用于检测口令成功或失败，底层加密卷已解锁。上层线性映射独立控制请求通行。没有挂载文件系统、激活交换区或进入休眠。
+
+脚本暂停上层映射，发起直接读写并确认进程进入内核等待状态，检查底层样本没有改变。错误口令后分别检查两条路径。
+
+- 在临时软件加密卷上改用error表，排队和新增的读写都应返回EIO。此操作可能导致已挂载文件系统出错，禁止用于实机/data。
+- 保持原表暂停，再提交读写。四个请求必须保持等待，直到正确口令通过并恢复映射。随后逐项核对结果。
+
+本机Android内核包含限制内联加密能力降级的诊断信息。[通用内核的映射表检查](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/drivers/md/dm-table.c)会拒绝削弱既有加密能力的新表。[linear](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/drivers/md/dm-linear.c)支持传递加密上下文，[error](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/drivers/md/dm-target.c)没有相同标志。因此Android设计保留原表，在授权失败时保持暂停。
+
+实机要求受保护路径在生成休眠镜像前已停止新请求并排空在途请求，恢复后仍保持暂停。必须单独保证读取休眠镜像和授权不依赖受阻路径。仅在本次授权完成、存储密钥已更新且没有其他通路可绕开隔离时才允许恢复原表。用户空间解冻前必须处理授权失败，不能让系统带着无限等待的请求继续运行。实验只验证通过该映射的直接读写，未验证页缓存、丢弃请求、元数据、旁路访问、断电恢复或原厂内联加密。未在实机安装隔离层。
+
 ### 不改变分区表时的存储安排
 
 Ubuntu只管理自己的文件。Android侧待验证的方案是在本机userdata内通过[AOSP ImageManager](https://android.googlesource.com/platform/system/core/+/f106650b04706705683f60ca4fc4cbfad0f8fb05/fs_mgr/libfiemap/image_manager.cpp)创建固定镜像，使用独立加密映射。这样两套系统都不需要写入另一套系统的文件系统。当前工具不创建该镜像。
