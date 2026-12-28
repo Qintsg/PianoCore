@@ -1,0 +1,15 @@
+Piano 存储准备 v1.0
+本机专用的SukiSU Nova安装脚本，由Codex编写。
+
+三个ARM64程序、存储入口和相关许可来自Project SunUEFI。
+https://github.com/slwyts/Project-SunUEFI
+提交 c51c3782fb2c5d5c07495d7a8121101e46686e24
+GitHub Actions构建产物 17971459780，SunUEFI-Piano-1.0.0.zip
+安装包只选取存储维护组件。完整原始归档保留在本机。
+F2FS工具的源码版本和补丁信息见licenses/f2fs-tools-build.json。
+
+导入时核对现有userdata和增加64GiB后的F2FS容量。通过后使用上游程序安装早期组件，
+并让SukiSU Nova登记启动入口。工具保存在/mnt/vendor/persist/sunuefi/storage，
+启动配置位于/metadata/sunuefi/storage-early.rc。没有扩容请求时，早期维护程序直接返回。
+本模块不创建扩容请求。请保留提供启动入口的模块。卸载本模块会移除它自己的入口，
+不会删除可能由其他模块共用的存储工具和配置。

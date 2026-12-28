@@ -556,3 +556,7 @@ additions are separate from the distribution packages and release images.
   8eb77f92db53d23fa167d561a4bda751da9ff304. The reconnect logic was informed
   by slwyts/Project-SunUEFI a25c351, linux/bsp/common/usr/lib/piano/pen-control.py.
   The service drop-in and HID event rule are local integration files.
+- platform/storage: Qintsg's offline inspection and preparation scripts.
+  The optional storage package consumes tools from slwyts/Project-SunUEFI
+  c51c3782fb2c5d5c07495d7a8121101e46686e24. Their binaries are not included
+  here. See platform/storage/resize-192/module/NOTICE.txt for provenance.

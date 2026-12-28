@@ -1,0 +1,6 @@
+id=piano_storage_prep
+name=Piano 存储准备
+version=1.0
+versionCode=1
+author=Codex (tools by Project SunUEFI)
+description=小米平板8 Pro专用。导入时安装SunUEFI早期存储工具并检查64GiB目标。执行按钮仅复查。请保持启用。
