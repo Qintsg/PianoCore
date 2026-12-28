@@ -19,7 +19,10 @@ gcc -O2 -Wall -Wextra -Werror test-fscrypt.c -o private/test-fscrypt
 gcc -O2 -Wall -Wextra -Werror -static -s reserve-android.c -o private/reserve-android
 gcc -O2 -Wall -Wextra -Werror -DPIANO_LOOP_LAB reserve-android.c -o private/loop-map
 sudo bash test-reserve.sh
+sudo bash test-reserve.sh --fragmented
 ```
+
+带`--fragmented`的测试在独立F2FS回环卷中交错分配两个固定文件，要求恢复卷的实际范围超过256段，以覆盖多次FIEMAP查询。脚本在未激活的临时加密交换区内写入511处随机样本，卸载文件系统后重建只读映射，解锁并逐处比较。测试使用临时密钥，不访问实机预留文件。
 
 脚本在44GiB稀疏回环卷中创建F2FS，使用正式预留程序分配16GiB文件，在文件中建立临时LUKS2卷和交换区。实验专用构建只允许在回环设备上输出范围，不进入ZIP。测试卸载F2FS，验证签名和容量后重建只读映射，通过匿名管道解锁并核对交换区。临时密钥留在内存文件系统，退出时清理。该测试只验证普通交换区识别，没有模拟休眠镜像。真实Android还需核对元数据加密层、可靠固定、可信密钥来源、防回滚和镜像完整性。
 

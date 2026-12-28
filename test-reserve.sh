@@ -6,7 +6,8 @@
 # 在独立回环卷上验证正式预留工具，不接受设备路径。
 set -euo pipefail
 umask 077
-[[ $EUID == 0 && $# == 0 ]]
+[[ $EUID == 0 && ( $# == 0 || ( $# == 1 && $1 == --fragmented ) ) ]]
+mode=${1:-normal}
 tool=$(realpath -e "$(dirname "$0")/private/reserve-android")
 bin=$(dirname "$tool")
 [[ ! -e /dev/mapper/piano-hyperos && -x $bin/loop-map && -x $bin/resolve ]]
@@ -45,7 +46,20 @@ mount -t f2fs -o loop,nodev,nosuid,noexec lab.img fs
 )
 mkdir -m700 fs/storage
 cd fs/storage
-"$tool" reserve
+if [[ $mode == --fragmented ]]; then
+    # 在同一实验卷中交错分配两个固定文件，让范围查询跨越256条边界。
+    touch hyperos.img spacer
+    f2fs_io pinfile set hyperos.img
+    f2fs_io pinfile set spacer
+    for ((i=0; i<512; i++)); do
+        fallocate -o "$((i*32))MiB" -l 32MiB hyperos.img
+        fallocate -o "$((i*2))MiB" -l 2MiB spacer
+    done
+    sync -f hyperos.img
+    "$tool" inspect
+else
+    "$tool" reserve
+fi
 rc=0
 "$tool" reserve || rc=$?
 [[ $rc == 2 ]]
@@ -57,11 +71,20 @@ cryptsetup open --key-file "$keys/pass" hyperos.img piano-hyperos
 opened=1
 mkswap --quiet --label hyperos /dev/mapper/piano-hyperos
 inner=$(blkid -p -s UUID -o value /dev/mapper/piano-hyperos)
+if [[ $mode == --fragmented ]]; then
+    # 只写入本次新建、尚未激活的临时交换区，避开卷头。
+    dd if=/dev/urandom of="$keys/samples" bs=4096 count=511 status=none
+    for ((i=0; i<511; i++)); do
+        dd if="$keys/samples" of=/dev/mapper/piano-hyperos bs=4096 skip="$i" \
+            seek="$((i*8192+6144))" count=1 conv=notrunc status=none
+    done
+fi
 cryptsetup close piano-hyperos
 opened=0
 sync -f hyperos.img
 "$bin/loop-map" inspect | jq -cs --arg outer "$outer" --arg inner "$inner" \
     '{os:"hyperos",outer:$outer,inner:$inner,ranges:.}' > "$keys/map"
+if [[ $mode == --fragmented ]]; then jq -e '.ranges | length > 256' "$keys/map" >/dev/null; fi
 openssl genpkey -algorithm ED25519 -out "$keys/secret"
 openssl pkey -in "$keys/secret" -pubout -out "$keys/pub"
 openssl pkeyutl -sign -rawin -inkey "$keys/secret" -in "$keys/map" -out "$keys/sig"
@@ -94,4 +117,11 @@ opened=1
 udevadm settle --timeout=10
 [[ $(blockdev --getro /dev/mapper/piano-hyperos) == 1 ]]
 "$bin/probe-test" "$bin/resolve" hyperos "$outer" "$inner" /dev/mapper/piano-hyperos
+if [[ $mode == --fragmented ]]; then
+    for ((i=0; i<511; i++)); do
+        dd if=/dev/mapper/piano-hyperos bs=4096 skip="$((i*8192+6144))" count=1 status=none
+    done > "$keys/readback"
+    cmp "$keys/samples" "$keys/readback"
+    echo '重建后511处加密样本读回一致。'
+fi
 echo '已在F2FS完全卸载时从签名范围重建只读卷，解锁并核对交换区身份。'
