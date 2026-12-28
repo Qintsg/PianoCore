@@ -13,17 +13,20 @@ resolver=$(dirname "$0")/private/resolve
 [[ -x $resolver ]]
 probe=$(dirname "$0")/private/probe-test
 [[ -x $probe ]]
+unlock=$(dirname "$0")/private/unlock
+[[ -x $unlock && ! -e /dev/mapper/piano-ubuntu && ! -e /dev/mapper/piano-hyperos ]]
 [[ $(findmnt -n -o FSTYPE -T /var/tmp) == ext4 ]]
 [[ $(findmnt -n -o FSTYPE -T /run) == tmpfs ]]
 (( $(df --output=avail -B1 /var/tmp | tail -1) > 40*1024**3 ))
 images=$(mktemp -d /var/tmp/piano-images.XXXXXXXX)
 keys=$(mktemp -d /run/piano-keys.XXXXXXXX)
-declare -A active ids swaps
+declare -A active ids swaps loops
 systems=(ubuntu hyperos)
 cleanup() {
     trap - EXIT HUP INT TERM
     for os in "${systems[@]}"; do
         if [[ -n ${active[$os]:-} ]]; then cryptsetup close "${active[$os]}"; fi
+        if [[ -n ${loops[$os]:-} ]]; then losetup --detach "${loops[$os]}"; fi
     done
     rm -r -- "$keys" "$images"
 }
@@ -56,10 +59,30 @@ done
 for os in "${systems[@]}"; do
     other=ubuntu
     if [[ $os == ubuntu ]]; then other=hyperos; fi
+    loops[$os]=$(losetup --find --show "$images/$os")
+    backing=${loops[$os]}
     rc=0
-    cryptsetup open --test-passphrase --key-file "$keys/$other" "$images/$os" || rc=$?
+    "$unlock" "$os" "${ids[$os]}" "$backing" < "$keys/$os" || rc=$?
     [[ $rc == 2 ]]
-    open_volume "$os"
+    rc=0
+    cat "$keys/$os" | "$unlock" "$os" "${ids[$os]}" "$images/$os" || rc=$?
+    [[ $rc == 2 ]]
+    rc=0
+    head -c 65 /dev/urandom | "$unlock" "$os" "${ids[$os]}" "$backing" || rc=$?
+    [[ $rc == 4 ]]
+    rc=0
+    cat "$keys/$os" | "$unlock" "$os" "${ids[$other]}" "$backing" || rc=$?
+    [[ $rc == 3 ]]
+    rc=0
+    head -c 63 "$keys/$os" | "$unlock" "$os" "${ids[$os]}" "$backing" || rc=$?
+    [[ $rc == 4 ]]
+    rc=0
+    cat "$keys/$other" | "$unlock" "$os" "${ids[$os]}" "$backing" || rc=$?
+    [[ $rc == 5 && ! -e /dev/mapper/piano-$os ]]
+    cat "$keys/$os" | "$unlock" "$os" "${ids[$os]}" "$backing"
+    active[$os]=piano-$os
+    device=/dev/mapper/piano-$os
+    udevadm settle --timeout=10
     [[ $(blkid -p -s TYPE -o value "$device") == swap ]]
     [[ $(blkid -p -s UUID -o value "$device") == "${swaps[$os]}" ]]
     [[ $(blkid -p -s LABEL -o value "$device") == "$os" ]]

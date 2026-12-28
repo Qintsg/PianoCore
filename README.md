@@ -25,12 +25,27 @@ Ubuntu使用dracut和systemd。早期解锁必须先创建目标映射，内核�
 
 补丁要求受信任的早期环境在调用前完成UFS设备发现、密钥获取和映射创建，并提供`/piano/resolve`、`/piano/luks.uuid`和`/piano/swap.uuid`。两个文件分别只含36个字符的UUID，不能带换行。不得同时配置原生静态恢复设备参数。标识检查无法验证镜像完整性，实际使用还需要防篡改和防重放机制。项目尚未提供设备端解锁、密钥托管和镜像认证。缺少这些条件时启用补丁可能导致无法开机。补丁仅供离线研究，尚未在原厂Android编译或启动。ZIP不含早期启动补丁。
 
+### Ubuntu分区内预留空间
+
+`reserve.sh`在小米平板8 Pro的Ubuntu根分区创建`/var/lib/piano/hibernate/ubuntu.img`和`hyperos.img`，各预分配16GiB，目录权限0700，文件权限0600。已有目录会阻止重复执行。脚本只预留空间，不设置开机任务。需要释放空间时，应先确认两个文件仍是未使用的预留文件，没有绑定回环设备、交换区或待恢复会话。
+
+ext4可能将预分配范围标为unwritten。绕过文件系统写入不能让ext4得知写入已完成。即使写满文件，物理位置也不能当成永久地址。跨系统直接映射这些区段可能破坏文件系统。Ubuntu原生交换文件可用恢复偏移定位，但当前实验要求独立加密映射，不能把普通交换文件直接用于本项目。
+
+### SunUEFI与Android解锁
+
+[AndroidBoot](https://raw.githubusercontent.com/slwyts/Project-SunUEFI/ae4df5b1970c6fce4ec5d77c791e850326b84268/uefi/components/android-boot/Applications/AndroidBoot/AndroidBoot.c)接收ABL预载的内核、ramdisk和设备树，在交接前释放TrustZone监听器。Visor只传递一次性启动目标。密钥不经过ESP、EFI变量、设备树或内核命令行。
+
+`unlock.c`是早期解锁程序的Linux实验实现。受信任的父进程通过匿名管道传入64字节高熵口令并关闭写端。程序检查LUKS2 UUID，只允许块设备，使用libcryptsetup创建系统专属映射。输入缓冲区锁定在内存中，用完清零。随后由`piano_probe.h`和`resolve`检查映射与交换区。这一步仍需要在Android移植依赖并接入可信密钥服务。当前测试使用临时随机口令，不验证跨启动密钥持久性。
+
+原厂A槽的两个早期ramdisk中能找到QSEE和SMC相关内核模块，但未找到独立的KeyMint服务或cryptsetup程序。仅凭QTEE设备节点无法确认提前解锁可用。实际接入需在挂载用户数据之前建立可信密钥访问，验证受信任启动状态和防重放策略，再向解锁程序提供本系统密钥。不要在已休眠系统的数据卷上尝试解锁实验。
+
 ### 加密卷测试
 
-需要ARM64 Ubuntu、GCC、G++、libblkid-dev、uuid-dev、cryptsetup-bin和util-linux。在ext4的/var/tmp中需要超过40GiB可用空间，/run应为tmpfs。检查脚本后在项目目录运行。
+需要ARM64 Ubuntu、GCC、G++、libblkid-dev、uuid-dev、libcryptsetup-dev、cryptsetup-bin、udev和util-linux。在ext4的/var/tmp中需要超过40GiB可用空间，/run应为tmpfs。检查脚本后在项目目录运行。
 
 ```sh
 mkdir -p private
+gcc -O2 -Wall -Wextra -Werror unlock.c -lcryptsetup -luuid -o private/unlock
 gcc -O2 -Wall -Wextra -Werror -static resolve.c -lblkid -luuid -o private/resolve
 g++ -std=c++17 -O2 -Wall -Wextra -Werror probe-test.cpp -o private/probe-test
 sudo bash test-volumes.sh
