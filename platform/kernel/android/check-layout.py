@@ -58,18 +58,18 @@ def read_btf(path: Path) -> list[dict]:
     return json.loads(result)["types"]
 
 
-def storage_shapes(path: Path) -> dict:
-    """按名称核对原厂存储结构的直接成员和函数原型，不导出内核地址。
+def storage_shapes(types: dict[int, dict], *, expand: bool) -> dict[str, dict]:
+    """按同一份BTF核对存储结构的直接成员和函数原型。
 
-    :param path: 原厂或候选内核ELF。
+    :param types: 当前内核的BTF类型表。
+    :param expand: 展开类型别名，保留整数的存储大小、位宽、偏移和编码。
     :return: 以类型名和函数名为索引的公开声明。
     """
-    types = {item["id"]: item for item in read_btf(path)}
-
-    def type_name(identifier: int) -> str:
-        """保留指针、限定符和数组长度，遇到具名类型即停止。
+    def type_name(identifier: int, alias: str | None = None) -> str:
+        """保留指针、限定符和数组长度，不递归展开具名结构的成员。
 
         :param identifier: 单个内核中的BTF类型编号。
+        :param alias: 直接指向匿名结构、联合或枚举的类型别名。
         :return: 不含本次编译编号的类型描述。
         """
         if not identifier:
@@ -81,11 +81,19 @@ def storage_shapes(path: Path) -> dict:
         if kind == "ARRAY":
             return f"array[{item['nr_elems']}]({type_name(item['type_id'])})"
         if item["name"] == "(anon)":
+            # atomic64_t这类匿名结构只有别名可供跨内核识别。
+            if alias and kind in ("STRUCT", "UNION", "ENUM", "ENUM64"):
+                return f"{kind.lower()} {alias}(bytes={item['size']})"
             raise ValueError("存储声明出现无法按名称核对的匿名类型")
         if kind == "FWD":
             return item["fwd_kind"] + " " + item["name"]
         if kind in ("STRUCT", "UNION", "ENUM", "ENUM64"):
             return kind.lower() + " " + item["name"]
+        if expand and kind == "TYPEDEF":
+            return type_name(item["type_id"], item["name"])
+        if expand and kind == "INT":
+            return (f"{item['name']}(bytes={item['size']},bits={item['nr_bits']},"
+                    f"offset={item['bits_offset']},encoding={item['encoding']})")
         if kind in ("TYPEDEF", "INT"):
             return item["name"]
         raise ValueError(f"不支持的存储声明类型 {kind}")
@@ -108,6 +116,16 @@ def storage_shapes(path: Path) -> dict:
             raise ValueError(f"同一内核含多份不同的存储声明 {name}")
         shapes[name] = shape
     return shapes
+
+
+def storage_declarations(path: Path) -> tuple[dict[str, dict], dict[str, dict]]:
+    """从同一份输入保留原始声明和展开别名后的声明。
+
+    :param path: 原厂或候选内核ELF。
+    :return: 两组按名称索引的声明。
+    """
+    types = {item["id"]: item for item in read_btf(path)}
+    return storage_shapes(types, expand=False), storage_shapes(types, expand=True)
 
 
 def layouts(path: Path) -> dict[str, Layout]:
@@ -185,14 +203,28 @@ def main() -> None:
     if args.storage:
         if args.module:
             parser.error("存储声明检查只读取内核ELF，不接受模块参数")
-        baseline = storage_shapes(args.stock)
+        baseline, original = storage_declarations(args.stock)
         if missing := set(STORAGE_STRUCTS + STORAGE_FUNCTIONS) - baseline.keys():
             raise ValueError(f"原厂内核缺少存储声明 {sorted(missing)}")
         result = {"stock": baseline}
         if args.candidate:
-            candidate = storage_shapes(args.candidate)
-            result["changed"] = {name: candidate.get(name) for name, shape in baseline.items()
-                                 if shape != candidate.get(name)}
+            candidate, resolved = storage_declarations(args.candidate)
+            changed = {}
+            aliases = []
+            differences = {}
+            for name, shape in baseline.items():
+                if name not in candidate:
+                    changed[name] = None
+                    continue
+                if original[name] != resolved[name]:
+                    differences[name] = {"stock": original[name], "candidate": resolved[name]}
+                elif shape != candidate[name]:
+                    aliases.append(name)
+                else:
+                    continue
+                changed[name] = candidate[name]
+            result.update(changed=changed, typedef_only=sorted(aliases),
+                          resolved_changes=differences)
         print(json.dumps(result, indent=2))
         if result.get("changed"):
             raise SystemExit(1)

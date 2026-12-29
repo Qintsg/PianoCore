@@ -125,7 +125,12 @@ test "$config_status" -eq 0
 
 [配置检查](check-storage.sh)用临时目录运行内核自己的`olddefconfig`。五项均保留为`y`时返回0，有缺项时返回1，输入不符或构建失败时返回2。`undef`表示生成的配置中没有该项。`n`表示选项存在且关闭。两个检查相互独立，启用同名选项仍需核对编译结果。
 
-[存储声明检查](check-layout.py)通过bpftool读取BTF，核对六个结构和十五个函数。它比较结构大小、直接成员的名称、声明类型、位偏移和位域长度，以及函数的返回类型和参数。指针、限定符和数组按嵌套顺序记录，前向声明保留结构或联合的类别。遇到具名类型就停止展开。候选缺少声明或直接声明不同会列入`changed`并返回1。值为`null`表示缺失，其他值显示候选声明。编译优化会影响BTF保留哪些函数。相同的声明无法证明行为相同。
+[存储声明检查](check-layout.py)通过bpftool读取BTF，核对六个结构和十五个函数。它比较结构大小、直接成员的名称、声明类型、位偏移和位域长度，以及函数的返回类型和参数。指针、限定符和数组按嵌套顺序记录。工具另行展开类型别名，比较整数的字节数、位宽、偏移和编码。对结构、联合和枚举只比较类别和名称，遇到`atomic64_t`这类匿名结构则保留别名、类别和大小。
+
+- `changed`收录全部差异，值为`null`表示候选中缺失，其他值显示候选声明。只要有差异就返回1，包括仅别名不同的情况。
+- `typedef_only`列出展开后直接声明一致的名称。`resolved_changes`同时给出展开后仍不一致的两份声明，即使同名别名指向不同的整数类型也能发现。
+
+编译优化会影响BTF保留哪些函数。相同的声明无法证明行为相同。
 
 | 原厂选项 | 本机启动内核中可核对的内容 |
 | --- | --- |
@@ -140,13 +145,23 @@ test "$config_status" -eq 0
 
 在单独的6.6.118副本中检查了Rodin的[SCSI多区段回收](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/commit/5cf6828c3fea7877206f71dbf935fa838321feb4)和[F2FS文件优先级](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/commit/b3806b99630998ed0e4408caee1d64407039f421)两项改动。SCSI补丁能直接应用。VIP补丁的Kconfig上下文含有另一机型的统计选项，插入位置改用`F2FS_UNFAIR_RWSEM`前的上下文确认。测试保留原厂配置中的CFI和编译警告检查。两个SCSI选项和VIP选项在`olddefconfig`后均为`y`，两项混合存储选项仍为`undef`。
 
-用Clang和LLD 18.1.8编译并部分链接`sd.o`、F2FS内建对象、`blk-sysfs.o`、`dm-table.o`及`dm.o`，用`pahole -J`生成BTF。原厂21条声明中，四个属性函数的原型相同，另有四条声明不同，十三条在本次对象集合中未找到。这个范围不覆盖整个内核。实验没有运行回收命令，也没有把候选代码加入启动内核。
+用Clang和LLD 18.1.8编译并部分链接`sd.o`、F2FS内建对象、`blk-sysfs.o`、`dm-table.o`及`dm.o`，用`pahole -J`生成BTF。用A槽内核与自身比较，21条声明全部一致。改用这组候选对象，4个属性函数的原型相同，2项仅别名不同，2项展开后仍有差异，13项在这组对象中缺失。检查返回1。这个范围不覆盖整个内核。实验没有运行回收命令，也没有把候选代码加入启动内核。
 
 - 两份`xiaomi_fastdiscard_info`均为16字节，候选的前两个字段为`int`，原厂为`u32`。候选只在SCSI层添加属性，[通用内核的队列属性](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/block/blk-sysfs.c#504)仍是只读。原厂BTF中有`queue_max_discard_segments_store`，实际访问权限还需核对。
 - 候选用`f2fs_vip_entry`和槽表记录文件，没有原厂的三种VIP结构。`f2fs_vip_bsearch`返回`u32`，原厂返回`int`。
-- `f2fs_vip_insert`和`f2fs_vip_remove`仅第二个参数的别名不同。另行展开两份BTF，原厂的`nid_t`和候选的`u32`都是32位无符号整数，[通用内核](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/fs/f2fs/f2fs.h#133)也将`nid_t`定义为`u32`。这两项名称差异不能作为ABI不兼容的证据。
+- `typedef_only`列出`f2fs_vip_insert`和`f2fs_vip_remove`。差异来自第二个参数，原厂的`nid_t`和候选的`u32`都是32位无符号整数，[通用内核](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/fs/f2fs/f2fs.h#133)也将`nid_t`定义为`u32`。这两项名称差异不能作为ABI不兼容的证据。
 
 [第三方混合存储代码](https://github.com/ilertnost/android_kernel_xiaomi_sm8750/commit/56daf21c0654474ba01a67653553fc361ec73ce2)只提供文件系统一侧的选项。作者说明存储区域内部布局和分配比例来自自行设计。即使结构总长相同，也不能据此确定本机如何选择存储区域。还需取得与piano匹配的块层能力传递和文件系统分配规则。
+
+用Clang 18.1.8按ARM64布局单独检查该提交的[混合存储头文件](https://github.com/ilertnost/android_kernel_xiaomi_sm8750/blob/56daf21c0654474ba01a67653553fc361ec73ce2/fs/f2fs/hybrid.h#L28-L63)，与A槽内核BTF比较。`f2fs_hybrid_info`在两边都是192字节。偏移152字节处的`large_file_threshold`在原厂为64位，在候选中为32位。原厂的`gc_alloc_mode`从偏移168字节开始，含5个无符号整数，候选在偏移164字节处只存一个。这次检查只读取声明，未把该实现加入构建。
+
+| 同名函数 | 原厂BTF | 第三方头文件 |
+| --- | --- | --- |
+| `f2fs_hw_support_hybrid` | 只接收文件系统信息 | 另需两个存储区域指针 |
+| `f2fs_hw_hybrid_get_avail` | 返回`void`，后两个参数为`unsigned int *` | 返回`int`，后两个参数为`sector_t`和`int *` |
+| `f2fs_get_alloc_range` | 后两个参数均为`int` | 第二个参数为存储区域的二级指针，没有第三个参数 |
+| `f2fs_update_die_usage` | 共4个参数，第二个为`int` | 共3个参数，第二个为存储区域指针 |
+| `f2fs_disable_hybrid` | 返回`int` | 返回`void` |
 
 [SukiSU诊断包](../../boot/switch/docs/usage.md)在Android开机后查看`/data`是否显示`hybrid`挂载选项，并统计公开属性。内核编译进了这些功能，不代表当前文件系统或设备启用了它们。
 
