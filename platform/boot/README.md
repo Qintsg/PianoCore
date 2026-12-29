@@ -8,6 +8,7 @@ Visor负责选择启动入口，PianoSwitch负责发起切换。原厂引导器�
 
 | 目标 | 入口 | 状态 |
 | --- | --- | --- |
+| 保留现有系统迁移引导 | [SunUEFI兼容性检查](sunuefi.md) | 已对照两套启动文件和设备树，尚未在本机试启动SunUEFI |
 | 保存工作后切换系统 | [正常重启切换](switch/docs/cold.md) | Ubuntu桌面入口和Android模块共用现有菜单，已通过副本测试 |
 | 切换时保留应用 | [交替休眠实验](switch/docs/usage.md) | 早期存储授权、恢复后的设备访问和实机恢复尚待验证 |
 | 了解原始发行版切换方式 | [上游引导工具](../../device/boot/) · [原版Android模块](../../device/android/piano-switch-ksu/) | 针对原始安装布局，部署前须确认当前启动方式 |
