@@ -47,6 +47,29 @@ Android 16和17的两份补丁都要求可信的早期环境在调用前完成UF
 1. 休眠卷使用独立随机密钥。需要厂商支持的QTEE可信应用和ramdisk客户端，在无需挂载/vendor、/metadata和/data的条件下核验启动身份、卷标识、映射、镜像摘要及单次恢复计数，再解封装并经私有管道交给unlock。尚未确认本机提供此接口。
 2. /data的元数据加密和文件加密使用[硬件封装密钥](https://source.android.com/docs/security/features/encryption/hw-wrapped-keys)。[KeyMint](https://android.googlesource.com/platform/hardware/interfaces/+/0162af698935100a590b7359581ac8b1b80693e5/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl)的`convertStorageKeyToEphemeral`用于生成本次启动有效的存储密钥封装。UFS模块中可见`ufshcd_crypto_enable`调用`blk_crypto_reprogram_all_keys`。还需验证恢复内核如何在首次读写前取得本次有效的封装。若休眠文件本身也经过元数据加密，读取镜像前就需要重建该层。
 
+### 原厂第一阶段与系统服务
+
+在`platform/boot/switch`以普通用户检查同一版本的三份输入。需要Python 3.11以上版本、file和GNU grep。先解出`init_boot`中的第一阶段init文件、`vendor_boot`中的文本bootconfig和完整的system镜像目录。`system-root`下应有`system/bin/init`、`system/bin/vold`、`system/etc/init/hw/init.rc`和`system/lib64/libfs_mgr.so`。
+
+```sh
+uv run tools/audit-services.py system-root --early-boot init_boot/init vendor_boot/bootconfig
+```
+
+工具搜索普通文件中可见的固定文本，跳过软链接，不运行镜像中的程序。它只列出标记是否出现和匹配的相对路径。静态bootconfig按原样查找参数名，其余文件忽略大小写。未展开的压缩内容、运行时拼接的名称和安全固件内部行为不在检查范围内。
+
+用[同批小米中国版更新包](#trustzone的休眠恢复通知)的`init_boot`、`vendor_boot`及`system`检查得到以下结果。
+
+| 位置 | 可以确认的事实 |
+| --- | --- |
+| 第一阶段`init` | 包含`androidboot.hibernation_resume_device`和`/sys/power/resume`。未找到KeyMint、QSEE、QTEE或`vendor.car.hiber`文本 |
+| `vendor_boot`的静态bootconfig | 未见该恢复参数名。引导器仍可能在启动时追加参数，可用[报告包](usage.md#检查条件)检查运行时文本 |
+| `system/etc/init/hw/init.rc` | 第745至750行在`early-fs`启动vold，第940行开始的`post-fs-data`阶段在第999行调用`vdc keymaster earlyBootEnded` |
+| `system`分区 | 4105个普通文件中有85个rc文件，未定位到`vendor.car.hiber`或`hiberExit`文本。vold、update_engine、libfs_mgr.so和libfs_mgr_binder.so四个文件中都能找到`/metadata/hybrid_enable`和`/sys/fs/f2fs/features/hybrid`这两段文本 |
+
+系统分区里唯一包含`qteeconnector`的普通文件是`system/etc/vintf/compatibility_matrix.device.xml`。用XMLStarlet查看其中的`vendor.qti.hardware.qteeconnector`，HIDL 1.0和AIDL都列出`IAppConnector/default`与`IGPAppConnector/default`。[框架兼容性矩阵](https://source.android.com/docs/core/architecture/vintf/comp-matrices)描述框架对设备的要求。要判断具体实现，还要检查[设备清单](https://source.android.com/docs/core/architecture/vintf/objects)和服务实际启动时机。仅凭接口名无法确认首次挂载前能获得休眠授权。
+
+[Android 17的第一阶段init](https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/init/first_stage_init.cpp#312)从`/proc/bootconfig`取得非空恢复设备后，会尝试把它写入`/sys/power/resume`。这个函数遇到打开或写入失败时记录错误并返回。[调用点](https://android.googlesource.com/platform/system/core/+/545d2487e38192a2ce25040897ced877cf6b4f53/init/first_stage_init.cpp#472)位于加载内核模块之后、普通挂载流程之前。原厂二进制中有这些文本，尚未验证它的完整控制流程。恢复时需要在首次挂载前单独确认授权成功，不能依靠稍后启动的vold或服务重启事件。
+
 ### 注册授权驱动与加载通信模块的先后顺序
 
 A、B槽原厂启动配置均未启用`CONFIG_TEE`。两槽的[模块依赖检查](../../../kernel/android/check-stock.py)都确认了三条调用关系。`smcinvoke_dlkm`依赖`qseecom_proxy`提供的注册函数，`ufshcd_crypto_qti`依赖`qcom_ice`提供的硬件槽编程函数，`qcom_ice`又依赖`qcom_scm`。这些关系说明本机有厂商通信和存储驱动。模块导入表无法证明可信端接受某次授权。

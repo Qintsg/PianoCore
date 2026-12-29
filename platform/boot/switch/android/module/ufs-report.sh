@@ -4,8 +4,19 @@
 # 文件 ufs-report.sh
 # 作者 Codex
 # 日期 2026-12-28
-# 只统计公开存储属性和电源目标，不修改控制器。
+# 只报告恢复参数标记、公开存储属性和电源目标，不修改控制器。
 set -eu
+# 第一阶段init读取本次bootconfig。只搜索名称，不打印参数值和设备路径。
+marker=androidboot.hibernation_resume_device
+if [ ! -r /proc/bootconfig ]; then
+    echo "本次bootconfig无法读取，未确认「$marker」"
+elif count=$(grep -Fc "$marker" /proc/bootconfig); then
+    echo "本次bootconfig含「$marker」文本，未判断参数值"
+elif [ "$?" = 1 ] && [ "$count" = 0 ]; then
+    echo "本次bootconfig未见「$marker」文本"
+else
+    echo "本次bootconfig读取失败，未确认「$marker」"
+fi
 # 不读取混合存储布局或各逻辑单元的参数，也不输出设备标识。
 for field in hybrid_die_info hybrid_free_ratio hybrid_gc_threshold vip_file_enable; do
     count=0

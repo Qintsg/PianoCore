@@ -22,13 +22,13 @@ install -m 0755 android/module/diagnose.sh android/module/ufs-report.sh "$temp/"
 cat > "$temp/module.prop" <<'EOF'
 id=piano_switch_report
 name=PianoSwitch Report
-version=1.3
-versionCode=4
+version=1.4
+versionCode=5
 author=Qintsg
 description=导入时保存本机休眠条件报告，无开机任务。
 EOF
 (cd "$temp" && zip -Xq report.zip customize.sh diagnose.sh ufs-report.sh android-check.sh module.prop LICENSE skip_mount pin-query storage-report)
-mv "$temp/report.zip" private/PianoSwitch-Report-1.3.zip
+mv "$temp/report.zip" private/PianoSwitch-Report-1.4.zip
 if [[ $# == 1 ]]; then exit 0; fi
 
 gcc -O2 -Wall -Wextra -Werror -static -s src/hold-share.c -o "$temp/hold-share"

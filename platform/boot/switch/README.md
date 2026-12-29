@@ -34,7 +34,7 @@ make modules
 | 文件 | 用途 |
 | --- | --- |
 | `PianoSwitch.zip` | SukiSU Nova主模块，默认执行检查 |
-| `PianoSwitch-Report-1.3.zip` | 分开采集F2FS内核能力、数据卷特性、挂载选项和UFS属性，向rescue写入报告 |
+| `PianoSwitch-Report-1.4.zip` | 检查本次启动的恢复参数名、F2FS内核能力、数据卷特性、挂载选项和UFS属性，向rescue写入报告 |
 | `PianoSwitch-Space-16GiB-v1.2.zip` | 在Android内预留16GiB，重复导入仅检查。卸载模块会保留文件 |
 
 ## 源码和文档

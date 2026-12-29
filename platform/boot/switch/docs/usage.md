@@ -15,7 +15,9 @@ bash tests/test-esp.sh /path/to/esp.img
 
 ## 检查条件
 
-在ARM64 Ubuntu上用make、GCC、静态C库和zip运行`make report`，即可生成`private/PianoSwitch-Report-1.3.zip`。仅限rescue位于sda32且挂载到/mnt/rescue的piano平板。Android启动完成后在SukiSU Nova中从本地导入一次，报告写入`/mnt/rescue/Piano-Switch-Report.*`。无需执行按钮或立即重启。检查码2表示休眠条件未满足，采集完整性以报告末行“采集结束”为准。启动计时属性可能缺失，开机后可见的服务不能证明早期解锁成功。
+在ARM64 Ubuntu上用make、GCC、静态C库和zip运行`make report`，即可生成`private/PianoSwitch-Report-1.4.zip`。仅限rescue位于sda32且挂载到/mnt/rescue的piano平板。Android启动完成后在SukiSU Nova中从本地导入一次，报告写入`/mnt/rescue/Piano-Switch-Report.*`。无需执行按钮或立即重启。检查码2表示休眠条件未满足，采集完整性以报告末行“采集结束”为准。启动计时属性可能缺失，开机后可见的服务不能证明早期解锁成功。
+
+报告会在本次启动的`/proc/bootconfig`中查找`androidboot.hibernation_resume_device`，仅报告看到了该名称、未见该名称或无法确认。可与[同版固件的静态检查](qtee.md#原厂第一阶段与系统服务)对照。看到名称仍需核实参数是否有效，无法据此判定QTEE已授权。
 
 [挂载检查](../android/native/storage-report.c)分开报告三项信息。
 

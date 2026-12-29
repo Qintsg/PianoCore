@@ -84,6 +84,8 @@ Visor 1.5.7在本次启动报告中依次列出HyperOS、Ubuntu、Ubuntu Auth和
 
 [SukiSU报告包1.2](../boot/switch/docs/usage.md)增加了`/data`的F2FS挂载选项、存储属性和UFS直接依赖检查。在本机Ubuntu解出两个检查程序后，sh与BusyBox的输出相同。UFS对ICE有一条显示`active`的直接依赖。挂载检查未确认唯一的`/data` F2FS记录。strace未发现两个程序写入设备或文件。Android安装器仍按原流程将报告写到rescue，未在Android运行本次构建。
 
+1.3将F2FS内核能力、卷特性和挂载选项分开报告。1.4增加本次启动的恢复参数名检查。[同版中国区固件](../boot/switch/docs/qtee.md#原厂第一阶段与系统服务)的第一阶段init里可以找到`androidboot.hibernation_resume_device`，静态bootconfig里未见该文本。Android运行时是否有这个参数仍需实机报告，参数名本身不能证明跨启动授权已完成。
+
 ## 2026-12-28 · 存储演练
 
 Ubuntu根分区维持256GiB，缩容已暂停。192GiB方案仅在4KiB逻辑扇区的GPT副本上演练移动EFI与Ubuntu、归还64GiB给Android。文件系统练习使用单独的镜像。容量报告只反映采集时的状态，不能据此直接移动实机分区。[归档目录](../storage/)区分离线检查和会写入维护配置的安装工具。
