@@ -22,11 +22,23 @@
 
 离线解开SunUEFI[构建52416562940](https://github.com/slwyts/Project-SunUEFI/actions/runs/52416562940)的`SunUEFI-ESP-debian-gnome`产物，检查了`esp-e3aa4dc1.sparse.img`。两套系统都使用`EFI/BOOT/BOOTAA64.EFI`，该路径在开发机启动报告中对应Visor，在这份镜像中对应systemd-boot 263-1。
 
-镜像中的`loader/entries/`启动项加载Linux 7.3.11、配套initrd和`board.dtb`，依赖`rdinit=/pianoinit`和`piano.root=LABEL=PIANOROOT`。本机[Ubuntu入口](switch/scripts/visor-piano.conf.in)按根分区PARTUUID启动。迁移时需要独立的Ubuntu启动项，保留本机内核、匹配的initrd和根分区参数。用`llvm-readobj --file-header`检查Ubuntu软件包`linux-image-7.4.0-rc2-piano113`（`7.4.0~rc2-113.1`）中的内核，确认它是ARM64 EFI应用。尚未验证本机initrd及固件交接。
+镜像中的`loader/entries/`启动项加载Linux 7.3.11、配套initrd和`board.dtb`，依赖`rdinit=/pianoinit`和`piano.root=LABEL=PIANOROOT`。本机[Ubuntu入口](switch/scripts/visor-piano.conf.in)按根分区PARTUUID启动。迁移时需要独立的Ubuntu启动项，保留本机内核、匹配的initrd和根分区参数。
+
+2026-12-29用mtools从本机只读ESP副本中取出常规Ubuntu入口使用的三个文件，在内存目录检查。下列结果只适用于常规入口。Ubuntu Hall另用独立的initrd和设备树。
+
+| 常规入口文件 | 离线检查结果 |
+| --- | --- |
+| `EFI/piano/Image` | 与`linux-image-7.4.0-rc2-piano113`（`7.4.0~rc2-113.1`）中的内核逐字节相同。`llvm-readobj --file-header`识别为ARM64 EFI应用 |
+| `EFI/piano/initrd.img` | 用3cpio提取的`init`和`usr/libexec/piano/piano-physical-platform`分别与仓库的[早期入口](../../packaging/piano-device-support/usr/lib/dracut/modules.d/99piano/init)和[平台检查](../../device/platform/piano-physical-platform)逐字节相同 |
+| `EFI/piano/piano.dtb` | 用`fdtget -l`分别检查本机文件和发行包中的`piano-boot.dtb`，两份静态树都没有`/hypervisor`。两者的根节点兼容串均包含`xiaomi,piano`和`qcom,sm8750` |
+
+这些检查无法验证SunUEFI在启动时交给Linux的最终设备树。
 
 ### Gunyah虚拟化
 
-本次启动已有`/dev/gunyah`。现有[PianoGunyah入口](../virtualization/gunyah/)依赖piano-uefi传递的设备树。用`fdtget`核对两个静态文件，Ubuntu内核包的`piano-boot.dtb`缺少`/hypervisor`，上游镜像的`board.dtb`包含`/hypervisor/gunyah-resource-mgr@0`，其`compatible`为`gunyah-resource-manager`，`status`为`disabled`。
+现有[PianoGunyah入口](../virtualization/gunyah/)依赖piano-uefi传递的设备树。此前按需加载驱动后曾创建`/dev/gunyah`。2026-12-29从Ubuntu Hall启动后，平台设备上报`qcom,gunyah-hypervisor`。检查时`gunyah_rsc_mgr`未加载，尚无`/dev/gunyah`，未启动来宾验证。
+
+用`fdtget`核对SunUEFI镜像的`board.dtb`，其中包含`/hypervisor/gunyah-resource-mgr@0`，其`compatible`为`gunyah-resource-manager`，`status`为`disabled`。
 
 不能直接换用这份`board.dtb`。它的`/hypervisor`兼容串只有`gunyah-hypervisor`。[dracut入口](../../packaging/piano-device-support/usr/lib/dracut/modules.d/99piano/init#L13-L17)与[内存启动入口](../../initramfs/prepare-ubuntu#L62-L66)都在启动systemd前执行[平台检查](../../device/platform/piano-physical-platform#L38-L44)。只要存在尚未遮蔽的`/hypervisor`，检查就要求兼容串包含`qcom,gunyah-hypervisor`，且本次主域VMID为3。即使资源管理器处于禁用状态，父节点不符仍可能使Ubuntu在进入桌面前停止启动。
 
@@ -39,5 +51,5 @@ SunUEFI通过[EFI设备树修正协议](https://github.com/slwyts/Project-SunUEF
 ## 验证和恢复
 
 1. 准备另一台电脑，确保平板进入原厂Fastboot后能从电脑恢复BOOT和ESP。上游支持[将固件临时载入内存](https://github.com/slwyts/Project-SunUEFI/blob/e3aa4dc18137fa21283641b35eedfa3d85549acf/docs/user/temporary-boot.md)，固件设置和Linux仍有可能写盘。临时镜像不含Android内核，也不会给现有ESP添加Ubuntu入口。重启回原BOOT只能验证原有路径，仍需单独验证SunUEFI合体BOOT能否启动HyperOS。
-2. 在独立副本核对实际initrd中的平台检查和设备树交接。资源有效时应保留本次主域身份，资源缺失时也须能通过早期启动检查，不能写入固定VMID。实机验证须覆盖HyperOS、Ubuntu桌面、触控、挂起唤醒、虚拟机启动和两套系统的返回路径。保留原菜单及原厂启动路径的恢复副本，直到上述检查完成。
+2. 核对固件交接后的设备树能否通过实际initrd中的平台检查。资源有效时应保留本次主域身份，资源缺失时也须能通过早期启动检查，不能写入固定VMID。实机验证须覆盖HyperOS、Ubuntu桌面、触控、挂起唤醒、虚拟机启动和两套系统的返回路径。保留原菜单及原厂启动路径的恢复副本，直到上述检查完成。
 3. [PianoSwitch正常切换](switch/docs/cold.md)依赖Visor菜单和主题。SunUEFI的[启动选择](https://github.com/slwyts/Project-SunUEFI/blob/e3aa4dc18137fa21283641b35eedfa3d85549acf/docs/devel/boot/linux-next-boot.md)会持续生效，迁移需要另行适配目标选择和恢复默认项的行为。保留应用仍需[Android早期存储授权](switch/docs/qtee.md)。
