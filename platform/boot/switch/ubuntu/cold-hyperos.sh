@@ -70,6 +70,20 @@ current_menu | cmp -s - "$base/menu" || die '本次启动菜单与切换器配�
 for pending in "$vars"/{BootNext,LoaderEntryDefault,LoaderEntryOneShot,LoaderConfigTimeoutOneShot}-*; do
     [[ ! -e $pending ]] || die '已有其他启动选择。'
 done
+# systemctl按真实UID排除发起人的会话。让子进程回到桌面用户，父进程持锁并负责撤销。
+caller=${PKEXEC_UID:-${SUDO_UID:-}}
+[[ $caller =~ ^[1-9][0-9]*$ && $(id -u -- "$caller") == "$caller" ]] ||
+    die '请从当前用户的桌面入口或通过sudo发起切换。'
+group=$(id -g -- "$caller")
+request_reboot() {
+    # 始终经过固件，避免新出现的内核或根目录替换任务跳过Visor。
+    setpriv --reuid="$caller" --regid="$group" --clear-groups --no-new-privs --reset-env \
+        /usr/bin/env SYSTEMCTL_SKIP_AUTO_KEXEC=1 SYSTEMCTL_SKIP_AUTO_SOFT_REBOOT=1 \
+        /usr/bin/systemctl --check-inhibitors=yes "$@" reboot 9>&-
+}
+if ! reason=$(request_reboot --dry-run 2>&1); then
+    die "重启预检未通过，请检查登录会话和关机阻止项。${reason%%$'\n'*}"
+fi
 /bin/sh "$base/cold-esp.sh" check
 if [[ $1 == check ]]; then
     echo '已确认Ubuntu入口、Visor 1.5.7和HyperOS入口。'
@@ -78,7 +92,7 @@ if [[ $1 == check ]]; then
     else
         echo '本次使用Visor单次启动变量。'
     fi
-    echo '只读检查通过，没有写入启动目标。'
+    echo '当前用户通过重启预检，没有写入启动目标。'
     exit 0
 fi
 
@@ -104,6 +118,5 @@ else
     matches "$once" hyperos || die '单次选择读回失败。'
 fi
 logger -t piano-switch "HyperOS选择已读回，方式 $route，正在请求Ubuntu重启。"
-# 显式经过固件，避免预检后新增的内核或根目录替换任务跳过Visor。
-SYSTEMCTL_SKIP_AUTO_KEXEC=1 SYSTEMCTL_SKIP_AUTO_SOFT_REBOOT=1 systemctl --check-inhibitors=yes reboot
+request_reboot
 trap - EXIT HUP INT TERM

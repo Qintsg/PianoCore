@@ -25,7 +25,7 @@ Android安装包为`private/PianoSwitch-Cold-1.3.1.zip`，Ubuntu配套配置保�
 
 ### 安装与预检
 
-先安装Ubuntu端1.3.1，再更新Android模块。旧版Ubuntu服务无法撤销新版请求。升级前请保留原有配套目录，使用包含对应旧提交的PianoCore仓库。Ubuntu端需要sudo、systemd-boot-tools、zenity、pkexec、desktop-file-utils、systemd和提供`mv --exchange --no-copy`的GNU coreutils。已经隐藏桌面入口的用户还需要gjs。
+先安装Ubuntu端1.3.1，再更新Android模块。旧版Ubuntu服务无法撤销新版请求。升级前请保留原有配套目录，使用包含对应旧提交的PianoCore仓库。Ubuntu端需要sudo、systemd-boot-tools、zenity、pkexec、desktop-file-utils、systemd、util-linux提供的`setpriv`和提供`mv --exchange --no-copy`的GNU coreutils。已经隐藏桌面入口的用户还需要gjs。
 
 | 当前版本 | 需要保留的目录 | 安装命令 |
 | --- | --- | --- |
@@ -33,8 +33,11 @@ Android安装包为`private/PianoSwitch-Cold-1.3.1.zip`，Ubuntu配套配置保�
 | 1.1 | `private/cold/` | `bash ubuntu/install-cold.sh --from-1.1` |
 | 1.2 | `private/cold-1.2/` | `bash ubuntu/install-cold.sh --from-1.2` |
 | 1.3 | `private/cold-1.3/` | `bash ubuntu/install-cold.sh --from-1.3` |
+| 1.3.1（仅更新Ubuntu脚本） | `private/cold-1.3.1/` | `bash ubuntu/install-cold.sh --from-1.3.1` |
 
 安装器用Git和tar在临时目录提取旧脚本，逐项比较已安装文件和旧配置。已有完整旧目录时也可用`bash ubuntu/install-cold.sh --previous "$OLD_SWITCH"`指定该目录。安装器用新配置检查当前系统与EFI，在同一文件系统备齐脚本和配置并核对旧目录，整目录交换后启用`piano-cold-restore.service`并安装当前用户的桌面入口。已有的同版服务文件保留不动，新装时在相同目录准备服务文件后改名。安装中断时可用同一命令重试。安装过程不会设置目标或重启。只检查状态可右键桌面入口选择“只检查切换条件”，或运行`sudo /usr/local/lib/piano-switch/cold-hyperos.sh check`。
+
+登录Ubuntu桌面后，可运行`sudo bash tests/test-cold-session.sh`。它在临时关机阻止项生效前、期间和释放后分别执行只读预检，预期依次为通过、被阻止、通过。
 
 同机保留1.2、1.3和1.3.1配套目录时，可运行`bash tests/test-cold-install.sh`。这项测试在普通用户的临时目录中验证新装、旧配置不完整时的中断保护、未知文件保护、整目录交换、重复安装、已有服务不变和新服务中断重试。
 
@@ -48,7 +51,7 @@ Android安装包为`private/PianoSwitch-Cold-1.3.1.zip`，Ubuntu配套配置保�
 
 ## 两端如何操作
 
-- **Ubuntu到HyperOS**。从电源菜单或应用列表打开“切换到HyperOS”，确认保存工作并完成系统授权。程序核对当前菜单及启动请求，按本次启动来源选择HyperOS，读回后请求systemd正常重启。发现已装入的kexec内核、待切换的根目录、虚拟机或待处理的关机任务时停止。重启命令要求经过固件，保留[系统关机阻止检查](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html#reboot)。若请求失败，会尝试撤销本次选择。
+- **Ubuntu到HyperOS**。从电源菜单或应用列表打开“切换到HyperOS”，确认保存工作并完成系统授权。程序以发起切换的用户身份运行`systemctl --check-inhibitors=yes --dry-run reboot`。其他用户的交互会话或阻止关机的应用会在写入启动选择前拦下请求。菜单和启动请求检查通过后，程序按本次启动来源选择HyperOS，读回后以同一用户身份请求systemd正常重启。发现已装入的kexec内核、待切换的根目录、虚拟机或待处理的关机任务时停止。重启命令要求经过固件，保留[系统关机阻止检查](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html#reboot)。若请求失败，会尝试撤销本次选择。
 - **HyperOS到Ubuntu**。用有Root权限的文件管理器把`PianoSwitch-Cold-1.3.1.zip`复制到下载目录，从SukiSU Nova的模块页选择本地ZIP导入。导入只做预检。若管理器声明支持热安装，模块会按[SukiSU Nova的安装脚本](https://github.com/SukiSU-Nova/SukiSU-Nova/blob/c60f21b9e00e35e898f8d21e0612465b76b9beec/userspace/ksud/src/installer.sh)申请立即启用。以管理器的生效提示为准。点击“PianoSwitch · 重启到Ubuntu”的“执行”会立即请求重启。
 
 ### HyperOS电源菜单

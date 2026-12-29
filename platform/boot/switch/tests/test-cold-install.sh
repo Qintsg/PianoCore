@@ -23,6 +23,11 @@ git -C "$repo" archive 49b7cb22253b9382fa415cfdf52e1e1d17d9ea20:platform/boot/sw
     tar -xC "$work/release"
 install -m 0755 "${scripts[@]/#/$work/release/}" "$work/v13/"
 install -m 0600 private/cold-1.3/{profile.sha256,stock-theme.conf,ubuntu-theme.conf,menu,legacy-theme.conf,hyperos-theme.conf} "$work/v13/"
+git -C "$repo" archive e2bb99387a61eadb1e0155d7f2f6caf4a715d5ea:platform/boot/switch "${scripts[@]}" |
+    tar -xC "$work/release"
+mkdir "$work/v131"
+install -m 0755 "${scripts[@]/#/$work/release/}" "$work/v131/"
+install -m 0600 private/cold-1.3.1/{profile.sha256,menu,*-theme.conf} "$work/v131/"
 install -m 0755 "${scripts[@]}" "$work/new/"
 install -m 0600 private/cold-1.3.1/{profile.sha256,menu,*-theme.conf} "$work/new/"
 cd "$work"
@@ -55,7 +60,9 @@ diff -qr new upgrade/piano-switch
 bash "$pub" new new upgrade units
 cp -a v13 current/piano-switch
 chmod 0755 current/piano-switch
-bash "$pub" new v13 current units
+bash "$pub" v131 v13 current units
+diff -qr v131 current/piano-switch
+bash "$pub" new v131 current units
 [[ $(stat -c %i "units/$unit") == "$inode" ]]
 cmp "$base/ubuntu/$unit" "units/$unit"
 # 新装中断时服务暂存文件也应清理，可直接用完整配置重试。
