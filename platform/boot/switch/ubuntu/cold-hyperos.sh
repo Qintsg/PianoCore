@@ -3,7 +3,7 @@
 # 文件 cold-hyperos.sh
 # 作者 Codex
 # 日期 2026-12-28
-# 从Ubuntu调用Visor标准单次选择。默认仅检查，主动切换时尊重关机阻止请求。
+# 检查Visor菜单和本次启动来源，用户确认后通过系统电源管理切换到HyperOS。
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 umask 077
@@ -57,7 +57,15 @@ if pgrep '^(qemu-system-|crosvm$|VBoxHeadless$|vmware-vmx$)' >/dev/null; then
     die '有虚拟机正在运行，请先正常关机。'
 fi
 [[ -x /usr/bin/logger ]] || die '缺少系统日志命令。'
-[[ -x /usr/bin/bootctl && -w $vars ]] || die '需要bootctl和可写的UEFI变量文件系统。'
+arrival=/run/piano-cold-from-android
+route=variable
+if [[ -e $arrival || -L $arrival ]]; then
+    [[ -d $arrival && ! -L $arrival && $(stat -c %u:%g:%a "$arrival") == 0:0:700 ]] ||
+        die '本次启动的来源标记异常。'
+    route=theme
+else
+    [[ -x /usr/bin/bootctl && -w $vars ]] || die '需要bootctl和可写的UEFI变量文件系统。'
+fi
 current_menu | cmp -s - "$base/menu" || die '本次启动菜单与切换器配置不同。'
 for pending in "$vars"/{BootNext,LoaderEntryDefault,LoaderEntryOneShot,LoaderConfigTimeoutOneShot}-*; do
     [[ ! -e $pending ]] || die '已有其他启动选择。'
@@ -65,6 +73,11 @@ done
 /bin/sh "$base/cold-esp.sh" check
 if [[ $1 == check ]]; then
     echo '已确认Ubuntu入口、Visor 1.5.7和HyperOS入口。'
+    if [[ $route == theme ]]; then
+        echo '本次由Cold 1.3进入，可使用2秒返回菜单。'
+    else
+        echo '本次使用Visor单次启动变量。'
+    fi
     echo '只读检查通过，没有写入启动目标。'
     exit 0
 fi
@@ -72,7 +85,9 @@ fi
 rollback() {
     local rc=$?
     trap - EXIT HUP INT TERM
-    if [[ -e $once ]] && matches "$once" hyperos; then
+    if [[ $route == theme ]]; then
+        /bin/sh "$base/cold-esp.sh" cancel-hyperos || die '临时选择未能撤销，请核对Visor菜单。'
+    elif [[ -e $once ]] && matches "$once" hyperos; then
         bootctl set-oneshot '' || die '未能撤销本次HyperOS选择。'
         [[ ! -e $once ]] || die 'HyperOS选择仍在等待处理。'
     fi
@@ -82,9 +97,13 @@ rollback() {
 [[ ! -e $once ]] || die '已有单次选择。'
 trap rollback EXIT
 trap 'exit 1' HUP INT TERM
-bootctl set-oneshot hyperos
-matches "$once" hyperos || die '单次选择读回失败。'
-logger -t piano-switch 'HyperOS单次选择已读回，正在请求Ubuntu重启。'
+if [[ $route == theme ]]; then
+    /bin/sh "$base/cold-esp.sh" choose-hyperos
+else
+    bootctl set-oneshot hyperos
+    matches "$once" hyperos || die '单次选择读回失败。'
+fi
+logger -t piano-switch "HyperOS选择已读回，方式 $route，正在请求Ubuntu重启。"
 # 显式经过固件，避免预检后新增的内核或根目录替换任务跳过Visor。
 SYSTEMCTL_SKIP_AUTO_KEXEC=1 SYSTEMCTL_SKIP_AUTO_SOFT_REBOOT=1 systemctl --check-inhibitors=yes reboot
 trap - EXIT HUP INT TERM

@@ -20,7 +20,7 @@ PianoCore is a fork of [yzddmr6's Ubuntu port](https://github.com/yzddmr6/xiaomi
 
 The initial Ubuntu installation wipes Android data. Read the [upstream precautions](docs/UBUNTU.en.md#️-read-before-installing), prepare independent backups that you can restore and identify the current boot layout. Get system images from [upstream releases](https://github.com/yzddmr6/xiaomipad-8pro-mainline/releases).
 
-**If Visor already lists HyperOS and Ubuntu**, check the [supported layout](platform/boot/switch/docs/cold.md) before switching. The upstream switcher writes boot images. PianoSwitch uses the existing menu for a normal reboot. Save your work first, as this closes all applications.
+**If Visor already lists HyperOS and Ubuntu**, check the [supported layout](platform/boot/switch/docs/cold.md) before switching. The upstream switcher writes boot images. PianoSwitch uses the existing menu for a normal reboot. Save your work first, as this closes all applications. Install Cold 1.3 on Ubuntu before importing the matching Android module. Visor allows two seconds to change the selection when switching from Android to the standard Ubuntu entry and back in that Ubuntu session. An automatic round trip on hardware remains unverified.
 
 <a id="support-matrix"></a>
 

@@ -60,7 +60,7 @@ undo() {
     rc=$?
     trap - EXIT HUP INT TERM
     if reboot_requested; then exit "$rc"; fi
-    if "$bb" sh "$base/cold-esp.sh" restore; then
+    if "$bb" sh "$base/cold-esp.sh" cancel-ubuntu; then
         /system/bin/log -t PianoSwitch 'Android未确认重启，已撤销Ubuntu选择。'
     else
         echo '未能自动撤销，请在Visor中手动选系统。' >&2

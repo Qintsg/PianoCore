@@ -5,6 +5,7 @@
 # 日期 2026-12-28
 # 导入时只读检查机型、启动和挂载条件，保留用户的当前会话。
 ui_print 'PianoSwitch · 重启到Ubuntu'
+ui_print '请确认Ubuntu端已安装Cold 1.3，才能还原本版的临时选择。'
 [ "${KSU:-}" = true ] && [ "${BOOTMODE:-}" = true ] || abort '请在Android内通过SukiSU Nova导入。'
 [ "${MODPATH:-}" = /data/adb/modules_update/piano_switch_cold ] || abort '安装目录不匹配。'
 bb=/data/adb/ksu/bin/busybox

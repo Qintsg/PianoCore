@@ -7,9 +7,14 @@
 set -eu
 umask 077
 [ "$(id -u)" = 0 ] && [ "$#" = 1 ] || exit 2
-case "$1" in check|choose-ubuntu|restore) ;; *) exit 2 ;; esac
+case "$1" in
+    check|choose-ubuntu|choose-hyperos|cancel-ubuntu|cancel-hyperos|restore) ;;
+    *) exit 2 ;;
+esac
+arrival=/run/piano-cold-from-android
 base=$(cd "$(dirname "$0")" && pwd -P)
 if [ -x /system/bin/getprop ]; then
+    case "$1" in choose-hyperos|cancel-hyperos) exit 3 ;; esac
     [ "$(/system/bin/getprop ro.product.device)" = piano ] || exit 3
     device=/dev/block/sda35
     [ "$(readlink -f /dev/block/by-name/sunuefi_esp)" = "$device" ] || exit 3
@@ -17,7 +22,13 @@ if [ -x /system/bin/getprop ]; then
     runner=/data/adb/ksu/bin/busybox
     [ -x "$runner" ] || exit 3
 else
-    [ "$1" != choose-ubuntu ] || exit 3
+    case "$1" in
+        choose-ubuntu|cancel-ubuntu) exit 3 ;;
+        choose-hyperos)
+            [ -d "$arrival" ] && [ ! -L "$arrival" ] &&
+                [ "$(stat -c %u:%g:%a "$arrival")" = 0:0:700 ] || exit 3
+            ;;
+    esac
     tr '\000' '\n' < /sys/firmware/devicetree/base/compatible | grep -Fxq xiaomi,piano || exit 3
     device=/dev/sda35
     [ "$(readlink -f /dev/disk/by-partlabel/sunuefi_esp)" = "$device" ] || exit 3
@@ -74,12 +85,18 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 mkdir "$esp"
 mount_esp ro
-if [ "$1" = restore ]; then state=$(run_theme inspect); else state=$(run_theme status); fi
+case "$1" in
+    restore|cancel-*) state=$(run_theme inspect) ;;
+    *) state=$(run_theme status) ;;
+esac
 case "$1:$state" in
     check:original) echo '已确认本机Visor双系统菜单，无待处理的选择。'; exit 0 ;;
     restore:original) echo '菜单保持原样，没有需要还原的切换请求。'; exit 0 ;;
     choose-ubuntu:original) expect=ubuntu ;;
-    restore:ubuntu|restore:staged) expect=original ;;
+    choose-hyperos:original) expect=hyperos ;;
+    cancel-*:original) exit 0 ;;
+    restore:ubuntu|restore:hyperos|restore:legacy|restore:staged|\
+    cancel-ubuntu:ubuntu|cancel-hyperos:hyperos|cancel-*:staged) expect=original ;;
     *) echo "存在待处理状态 $state，停止操作。" >&2; exit 4 ;;
 esac
 umount "$esp"
@@ -89,8 +106,14 @@ umount "$esp"
 mount_esp ro
 [ "$(run_theme inspect)" = "$expect" ] || exit 5
 umount "$esp"
+# 仅在本次启动确实还原过新版Android请求时启用对称的返回路径。
+if [ -z "$runner" ] && [ "$1:$state" = restore:ubuntu ]; then
+    mkdir "$arrival"
+fi
 case "$state:$expect" in
-    ubuntu:original) echo '已还原Android发起的Ubuntu临时选择。' ;;
+    ubuntu:original|legacy:original) echo '已还原Android发起的Ubuntu临时选择。' ;;
+    hyperos:original) echo '已还原Ubuntu发起的HyperOS临时选择。' ;;
+    original:hyperos) echo '已读回HyperOS临时选择并卸载EFI。' ;;
     staged:original) echo '已清理中断的临时选择并核对原主题。' ;;
     original:ubuntu) echo '已读回Ubuntu临时选择并卸载EFI。' ;;
 esac

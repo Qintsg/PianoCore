@@ -58,13 +58,13 @@ chmod 0600 "$img"
 udisksctl loop-setup --no-user-interaction --no-partition-scan -f "$img" >/dev/null
 lookup_loop
 check_loop
-unzip -q "$base/private/PianoSwitch-Cold-1.2.zip" -d "$work/pkg"
+unzip -q "$base/private/PianoSwitch-Cold-1.3.zip" -d "$work/pkg"
 cd "$work/pkg"
 cmp cold-theme.sh "$base/runtime/cold-theme.sh"
 cmp cold-esp.sh "$base/runtime/cold-esp.sh"
 for file in "$base"/android/cold/*; do cmp "$file" "$(basename "$file")"; done
-for name in stock-theme.conf ubuntu-theme.conf profile.sha256; do
-    cmp "$name" "$base/private/cold-1.2/$name"
+for name in stock-theme.conf ubuntu-theme.conf hyperos-theme.conf legacy-theme.conf profile.sha256; do
+    cmp "$name" "$base/private/cold-1.3/$name"
 done
 mount_lab() {
     check_loop
@@ -113,6 +113,41 @@ for restore in linux_theme android; do
     echo "$restore 已撤销选择，原主题逐字节恢复。"
 done
 
+# Android端的服务还原新返回请求，旧的5秒选择仍可恢复。
+for restore in android linux_theme; do
+    linux_theme choose-hyperos
+    unmount_lab
+    mount_lab ro
+    [[ $(android status) == hyperos ]]
+    cmp hyperos-theme.conf "$theme"
+    unmount_lab
+    mount_lab rw
+    expect_refusal linux_theme cancel-ubuntu
+    "$restore" restore
+    cmp "$theme" "$work/original"
+    cp legacy-theme.conf "$theme"
+    [[ $(android status) == legacy ]]
+    expect_refusal "$restore" cancel-ubuntu
+    "$restore" restore
+    cmp "$theme" "$work/original"
+done
+for target in ubuntu hyperos; do
+    grep -Fxq 'timeout=2' "$target-theme.conf"
+    if [[ $target == ubuntu ]]; then index=1; else index=0; fi
+    grep -Fxq "default=$index" "$target-theme.conf"
+    android "choose-$target"
+    linux_theme "cancel-$target"
+    cmp "$theme" "$work/original"
+    cp "$target-theme.conf" "$temp"
+    android "cancel-$target"
+    [[ ! -e $temp && $(android status) == original ]]
+done
+cp hyperos-theme.conf "$temp"
+expect_refusal linux_theme cancel-ubuntu
+cmp "$temp" hyperos-theme.conf
+android restore
+cmp "$theme" "$work/original"
+
 # 暂存落盘后中断，两侧都不再接受新选择，恢复时保留原主题。
 cp ubuntu-theme.conf "$temp"
 [[ $(linux_theme status) == staged ]]
@@ -124,11 +159,16 @@ cmp "$theme" "$work/original"
 mkdir "$esp/EFI/visor/next-os.lock"
 expect_refusal android choose-ubuntu
 rmdir "$esp/EFI/visor/next-os.lock"
+mkdir "$esp/EFI/visor/oneshot"
+expect_refusal linux_theme choose-hyperos
+expect_refusal android choose-ubuntu
+rmdir "$esp/EFI/visor/oneshot"
 # 无论哪种菜单，四个绑定文件缺少任意一个时都要阻止切换。
 for item in BOOT/BOOTAA64.EFI tools/AndroidBoot.efi tools/PianoGunyah.efi visor/boot.conf; do
     mv "$esp/EFI/$item" "$work/absent"
     expect_refusal linux_theme status
     expect_refusal android choose-ubuntu
+    expect_refusal linux_theme choose-hyperos
     mv "$work/absent" "$esp/EFI/$item"
 done
 # 任一Ubuntu引导文件缺失时拒绝选择，已有请求仍然可以还原。

@@ -8,22 +8,33 @@ set -euo pipefail
 [[ $EUID != 0 ]] || exit 2
 umask 077
 work=$(mktemp -d /tmp/piano-cold.XXXXXXXX)
-trap 'rm -r -- "$work"' EXIT
+stage=
+cleanup() {
+    if [[ -n $stage && -e $stage ]]; then rm -- "$stage"; fi
+    rm -r -- "$work"
+}
+trap cleanup EXIT
 base=$(cd "$(dirname "$0")/.." && pwd -P)
 unit=piano-cold-restore.service
 name=piano-switch-to-android.desktop
 scripts=(runtime/cold-{theme,esp}.sh ubuntu/cold-{launch,hyperos}.sh)
 previous=
-if [[ $# == 1 && $1 == --from-1.1 ]]; then
+if [[ $# == 1 && ( $1 == --from-1.1 || $1 == --from-1.2 ) ]]; then
     # 旧脚本来自本地仓库，设备专用清单和主题仍需保留本机原件。
     previous=$work/previous
-    revision=4751c1c72a2124e29fbc70af09b7117116ab2f14
+    case "$1" in
+        --from-1.1) revision=4751c1c72a2124e29fbc70af09b7117116ab2f14; old=cold ;;
+        --from-1.2) revision=8ffa6b5f1e2fcb14e07d24644174fd9eae4b512b; old=cold-1.2 ;;
+    esac
     repo=$(git -C "$base" rev-parse --show-toplevel)
-    mkdir -p "$previous/private/cold"
+    mkdir -p "$previous/private/$old"
     git -C "$repo" archive "$revision:platform/boot/switch" "${scripts[@]}" \
         "ubuntu/$unit" "ubuntu/$name" | tar -xC "$previous"
-    install -m 0600 "$base"/private/cold/{profile.sha256,stock-theme.conf,ubuntu-theme.conf} \
-        "$previous/private/cold/"
+    install -m 0600 "$base/private/$old"/{profile.sha256,stock-theme.conf,ubuntu-theme.conf} \
+        "$previous/private/$old/"
+    if [[ $old == cold-1.2 ]]; then
+        install -m 0600 "$base/private/$old/menu" "$previous/private/$old/"
+    fi
 elif [[ $# == 2 && $1 == --previous ]]; then
     previous=$(realpath -e "$2")
     [[ -d $previous && ! -L $previous ]]
@@ -41,15 +52,21 @@ systemd-analyze verify "ubuntu/$unit"
 [[ ! -L $apps/$name && ! -L $dest && ! -L /etc/systemd/system/$unit ]]
 # 升级时只替换能从旧版源码或本机配置逐项核实的文件。
 reference=.
-config=private/cold-1.2
-required=(profile.sha256 stock-theme.conf ubuntu-theme.conf menu)
+config=private/cold-1.3
+new_files=(profile.sha256 stock-theme.conf ubuntu-theme.conf hyperos-theme.conf legacy-theme.conf menu)
+required=("${new_files[@]}")
 if [[ -n $previous ]]; then
     reference=$previous
     [[ -d $dest && -f $apps/$name && -f /etc/systemd/system/$unit ]]
     if [[ ! -e $dest/menu && ! -L $dest/menu ]]; then
         config=private/cold
         required=(profile.sha256 stock-theme.conf ubuntu-theme.conf)
+    elif [[ ! -e $dest/hyperos-theme.conf && ! -L $dest/hyperos-theme.conf ]]; then
+        config=private/cold-1.2
+        required=(profile.sha256 stock-theme.conf ubuntu-theme.conf menu)
     fi
+    # 上次若在目录交换后中断，允许用相同的升级命令补完服务和桌面入口。
+    if [[ $config == private/cold-1.3 ]]; then reference=.; fi
 fi
 desktop=ubuntu/$name
 if [[ -e $apps/$name ]] && ! cmp -s "$reference/$desktop" "$apps/$name"; then
@@ -59,21 +76,15 @@ if [[ -e $apps/$name ]] && ! cmp -s "$reference/$desktop" "$apps/$name"; then
     desktop=$work/$name
 fi
 if [[ -e /etc/systemd/system/$unit ]]; then cmp "$reference/ubuntu/$unit" "/etc/systemd/system/$unit"; fi
+mkdir "$work/installed"
 if [[ -e $dest ]]; then
-    [[ $(stat -c '%u:%g:%a' "$dest") == 0:0:755 ]]
     for file in "${scripts[@]}" "${required[@]/#/$config/}"; do
-        [[ ! -L $dest/${file##*/} ]]
-        if [[ -e $dest/${file##*/} || -n $previous ]]; then
-            sudo cmp "$reference/$file" "$dest/${file##*/}"
-        fi
+        install -m 0600 "$reference/$file" "$work/installed/"
     done
 fi
-install -m 0600 "${scripts[@]}" private/cold-1.2/{profile.sha256,stock-theme.conf,ubuntu-theme.conf,menu} "$work/"
+install -m 0600 "${scripts[@]}" "${new_files[@]/#/private/cold-1.3/}" "$work/"
 sudo /bin/bash "$work/cold-hyperos.sh" check
-sudo install -d -m 0755 "$dest"
-sudo install -m 0755 "$work"/cold-{esp,theme,launch,hyperos}.sh "$dest/"
-sudo install -m 0600 "$work"/{profile.sha256,stock-theme.conf,ubuntu-theme.conf,menu} "$dest/"
-sudo install -m 0644 "ubuntu/$unit" "/etc/systemd/system/$unit"
+sudo /bin/bash ubuntu/publish-cold.sh "$work" "$work/installed" /usr/local/lib /etc/systemd/system
 sudo systemctl daemon-reload
 sudo systemctl enable "$unit"
 systemctl is-enabled "$unit"
@@ -81,5 +92,6 @@ mkdir -p "$apps"
 stage=$(mktemp "$apps/.piano-cold.XXXXXXXX")
 install -m 0644 "$desktop" "$stage"
 mv -T "$stage" "$apps/$name"
+stage=
 desktop-file-validate "$apps/$name"
 echo '已安装当前用户入口和下次启动的恢复服务。'

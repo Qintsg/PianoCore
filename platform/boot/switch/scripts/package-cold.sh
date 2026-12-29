@@ -13,7 +13,7 @@ uuid=$2
 [[ $uuid =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]] || exit 2
 base=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$base"
-mkdir -p private/cold-1.2
+mkdir -p private/cold-1.3
 work=$(mktemp -d)
 trap 'cd "$base"; rm -r -- "$work"' EXIT
 mkdir -p "$work"/EFI/{BOOT,visor,tools} "$work/package"
@@ -53,11 +53,19 @@ printf '%s\n' 'background=\EFI\visor\backgrounds\twilight.png' | cmp - stock-the
 {
     cat stock-theme.conf
     printf '%s\n' '# PianoSwitch cold 1.0' 'default=1' 'timeout=5'
-} > ubuntu-theme.conf
+} > legacy-theme.conf
+# 只有切换请求使用短倒计时，保留在菜单里手动改选的机会。
+for target in ubuntu hyperos; do
+    case "$target" in ubuntu) index=1 ;; hyperos) index=0 ;; esac
+    {
+        cat stock-theme.conf
+        printf '%s\n' '# PianoSwitch cold 1.3' "default=$index" 'timeout=2'
+    } > "$target-theme.conf"
+done
 install -m 0700 "$base"/runtime/cold-{esp,theme}.sh "$base"/android/cold/*.sh .
 install -m 0600 "$base"/android/cold/module.prop "$base"/LICENSE .
 touch skip_mount
-zip -Xq ../cold.zip ./*.sh module.prop LICENSE skip_mount stock-theme.conf ubuntu-theme.conf profile.sha256
-install -m 0600 stock-theme.conf ubuntu-theme.conf profile.sha256 menu "$base/private/cold-1.2/"
-mv ../cold.zip "$base/private/PianoSwitch-Cold-1.2.zip"
-echo '已构建private/PianoSwitch-Cold-1.2.zip及本机配套配置。'
+zip -Xq ../cold.zip ./*.sh module.prop LICENSE skip_mount stock-theme.conf ubuntu-theme.conf hyperos-theme.conf legacy-theme.conf profile.sha256
+install -m 0600 stock-theme.conf ubuntu-theme.conf hyperos-theme.conf legacy-theme.conf profile.sha256 menu "$base/private/cold-1.3/"
+mv ../cold.zip "$base/private/PianoSwitch-Cold-1.3.zip"
+echo '已构建private/PianoSwitch-Cold-1.3.zip及本机配套配置。'

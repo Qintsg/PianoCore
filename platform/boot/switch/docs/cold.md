@@ -1,6 +1,6 @@
 # 正常重启切换Ubuntu和HyperOS
 
-这条路径会关闭正在运行的系统，切换前请保存工作。两端都使用已有的Visor入口，休眠卷、QTEE扩展和实验内核都不参与。Cold 1.2适用于小米平板8 Pro、Visor 1.5.7和twilight主题。每次构建只绑定一份完整菜单，默认项为HyperOS。
+这条路径会关闭正在运行的系统，切换前请保存工作。两端都使用已有的Visor入口，休眠卷、QTEE扩展和实验内核都不参与。Cold 1.3适用于小米平板8 Pro、Visor 1.5.7和twilight主题。每次构建只绑定一份完整菜单，默认项为HyperOS。
 
 | 启动时读取的菜单 | Ubuntu可以从哪些入口发起切换 | 从Android返回 |
 | --- | --- | --- |
@@ -19,19 +19,23 @@ make cold ESP_IMAGE="$ESP_IMAGE" ROOT_PARTUUID="$(lsblk -dnro PARTUUID /dev/disk
 bash tests/test-cold.sh "$ESP_IMAGE"
 ```
 
-Android安装包为`private/PianoSwitch-Cold-1.2.zip`，Ubuntu配套配置保存在`private/cold-1.2/`。两份产物只用于生成配置的设备。
+Android安装包为`private/PianoSwitch-Cold-1.3.zip`，Ubuntu配套配置保存在`private/cold-1.3/`。两份产物只用于生成配置的设备。
 
 测试需要unzip、BusyBox、util-linux、dosfstools和允许本地用户管理自建回环设备的UDisks2。测试仅挂载`/dev/shm`里的镜像副本。GNOME桌面需要[gnome-session-inhibit](https://gnome.pages.gitlab.gnome.org/gnome-session/re02.html)，测试期间暂时阻止桌面抢先挂载，退出时自动解除。可用`BUSYBOX="$BUSYBOX_PATH" bash tests/test-cold.sh "$ESP_IMAGE"`指定Android所用的ARM64程序。
 
 ### 安装与预检
 
-Ubuntu端需要sudo、systemd-boot-tools、zenity、pkexec、desktop-file-utils和systemd。首次安装运行`bash ubuntu/install-cold.sh`。已有1.1且保留本机`private/cold/`时，从带有[1.1源码](https://github.com/Qintsg/PianoCore/tree/4751c1c72a2124e29fbc70af09b7117116ab2f14/platform/boot/switch)的PianoCore本地Git仓库运行以下命令。
+先安装Ubuntu端1.3，再更新Android模块。旧版Ubuntu服务无法撤销新版请求。升级前请保留原有配套目录，使用包含对应旧提交的PianoCore仓库。Ubuntu端需要sudo、systemd-boot-tools、zenity、pkexec、desktop-file-utils、systemd和提供`mv --exchange --no-copy`的GNU coreutils。已经隐藏桌面入口的用户还需要gjs。
 
-```sh
-bash ubuntu/install-cold.sh --from-1.1
-```
+| 当前版本 | 需要保留的目录 | 安装命令 |
+| --- | --- | --- |
+| 首次安装 | 无 | `bash ubuntu/install-cold.sh` |
+| 1.1 | `private/cold/` | `bash ubuntu/install-cold.sh --from-1.1` |
+| 1.2 | `private/cold-1.2/` | `bash ubuntu/install-cold.sh --from-1.2` |
 
-安装器用Git和tar在临时目录提取旧脚本，逐项比较已安装文件和旧配置。已有完整旧目录时也可用`bash ubuntu/install-cold.sh --previous "$OLD_SWITCH"`指定该目录。通过核对后，安装器用新配置检查当前系统与EFI，检查成功才会安装文件、启用`piano-cold-restore.service`和安装当前用户的桌面入口。安装过程不会设置目标或重启。只检查状态可右键桌面入口选择“只检查切换条件”，或运行`sudo /usr/local/lib/piano-switch/cold-hyperos.sh check`。
+安装器用Git和tar在临时目录提取旧脚本，逐项比较已安装文件和旧配置。已有完整旧目录时也可用`bash ubuntu/install-cold.sh --previous "$OLD_SWITCH"`指定该目录。安装器用新配置检查当前系统与EFI，在同一文件系统备齐脚本和配置并核对旧目录，整目录交换后启用`piano-cold-restore.service`并安装当前用户的桌面入口。已有的同版服务文件保留不动，新装时在相同目录准备服务文件后改名。安装中断时可用同一命令重试。安装过程不会设置目标或重启。只检查状态可右键桌面入口选择“只检查切换条件”，或运行`sudo /usr/local/lib/piano-switch/cold-hyperos.sh check`。
+
+同机保留1.2和1.3两套配套目录时，可运行`bash tests/test-cold-install.sh`。这项测试在普通用户的临时目录中验证新装、旧配置不完整时的中断保护、未知文件保护、整目录交换、重复安装、已有服务不变和新服务中断重试。
 
 两端预检都要求实机的`BOOTAA64.EFI`、`AndroidBoot.efi`、`PianoGunyah.efi`和完整`boot.conf`与打包清单一致，检查常规Ubuntu所需的内核、initrd和设备树是否存在，并核对主题及未完成请求。两个测试入口的独立加载器和资源文件不在这四个绑定文件内。预检失败时保留现状，重新取得当前ESP副本核查。
 
@@ -43,26 +47,35 @@ bash ubuntu/install-cold.sh --from-1.1
 
 ## 两端如何操作
 
-- **Ubuntu到HyperOS**。从电源菜单或应用列表打开“切换到HyperOS”，确认保存工作并完成系统授权。程序核对当前菜单及单次启动请求，写入`LoaderEntryOneShot=hyperos`并读回，然后请求systemd正常重启。发现已装入的kexec内核、待切换的根目录、虚拟机或待处理的关机任务时停止。重启命令要求经过固件，保留[系统关机阻止检查](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html#reboot)。若请求失败，会尝试撤销本次选择。
-- **HyperOS到Ubuntu**。用有Root权限的文件管理器把`PianoSwitch-Cold-1.2.zip`复制到下载目录，从SukiSU Nova的模块页选择本地ZIP导入。导入只做预检。若管理器声明支持热安装，模块会按[SukiSU Nova的安装脚本](https://github.com/SukiSU-Nova/SukiSU-Nova/blob/c60f21b9e00e35e898f8d21e0612465b76b9beec/userspace/ksud/src/installer.sh)申请立即启用。以管理器的生效提示为准。点击“PianoSwitch · 重启到Ubuntu”的“执行”会立即请求重启。
+- **Ubuntu到HyperOS**。从电源菜单或应用列表打开“切换到HyperOS”，确认保存工作并完成系统授权。程序核对当前菜单及启动请求，按本次启动来源选择HyperOS，读回后请求systemd正常重启。发现已装入的kexec内核、待切换的根目录、虚拟机或待处理的关机任务时停止。重启命令要求经过固件，保留[系统关机阻止检查](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html#reboot)。若请求失败，会尝试撤销本次选择。
+- **HyperOS到Ubuntu**。用有Root权限的文件管理器把`PianoSwitch-Cold-1.3.zip`复制到下载目录，从SukiSU Nova的模块页选择本地ZIP导入。导入只做预检。若管理器声明支持热安装，模块会按[SukiSU Nova的安装脚本](https://github.com/SukiSU-Nova/SukiSU-Nova/blob/c60f21b9e00e35e898f8d21e0612465b76b9beec/userspace/ksud/src/installer.sh)申请立即启用。以管理器的生效提示为准。点击“PianoSwitch · 重启到Ubuntu”的“执行”会立即请求重启。
 
 ## 选择与恢复
 
+| 操作 | 启动选择 | Visor等待 |
+| --- | --- | --- |
+| 从Cold 1.3的Android模块进入Ubuntu | 临时预选第二项Ubuntu | 2秒 |
+| 同次Ubuntu会话返回HyperOS | 临时预选第一项HyperOS | 2秒 |
+| 手动进入Ubuntu后切换到HyperOS | 写入并读回`LoaderEntryOneShot=hyperos` | 取决于固件是否保留变量。变量失效时仍按原菜单启动 |
+| 普通开机 | 保留原菜单 | 使用原倒计时 |
+
+2秒是本项目给用户手动改选的时间。系统关机、固件初始化和目标内核启动仍需各自的时间。Ubuntu服务只有成功还原1.3的Ubuntu请求，才会在本次开机的`/run`中创建仅root可用的目录`piano-cold-from-android`，表明另一端已有能还原返回请求的模块。旧版5秒请求也能还原，但不会产生这个标记。
+
 2026-12-29，开发机的`bootctl status`显示Visor 1.5.7提供单次启动选择。该标志和同一次启动内的变量读回都无法证明选择能跨重启保存。[piano-uefi的说明](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi/blob/c8ebf96d40573a3dc732aa79621ea673933bfeba/README.md#L42-L54)指出其固件变量重启后会丢失。[该项目构建Visor时](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi/blob/c8ebf96d40573a3dc732aa79621ea673933bfeba/tools/esp/make-esp.sh#L39-L55)另外应用了[单次启动文件补丁](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi/blob/c8ebf96d40573a3dc732aa79621ea673933bfeba/tools/esp/visor-oneshot-file.patch)，读取`EFI/visor/oneshot`。版本号相同的Visor可能带有不同补丁。本机尚未确认该文件接口，也未验证变量能否在重启后自动选中目标。PianoSwitch当前不写这个文件。
 
-Android原厂内核没有提供可用的efivarfs写入路径。Visor 1.5.7的[配置读取代码](https://github.com/IO-ZetZor/Visor-BootManager/blob/71a05b5945e37903cfeeaf69c76220fdf5861ac9/src/config/config.c)会继续应用主题的全局选项。模块仅在确认原主题与预期相同后，同目录暂存、同步并替换`EFI/visor/themes/twilight.conf`，设`default=1`、`timeout=5`。卸载后重新只读挂载，检查结果再请求Android正常重启。启动文件和`boot.conf`保持原样。
+Android原厂内核没有提供可用的efivarfs写入路径。Visor 1.5.7的[配置读取代码](https://github.com/IO-ZetZor/Visor-BootManager/blob/71a05b5945e37903cfeeaf69c76220fdf5861ac9/src/config/config.c)会继续应用主题的全局选项。两端仅在确认原主题与预期相同后，同目录暂存、同步并替换`EFI/visor/themes/twilight.conf`。临时主题设置`timeout=2`，去Ubuntu时`default=1`，回HyperOS时`default=0`。卸载后重新只读挂载，检查结果再请求正常重启。启动文件和`boot.conf`保持原样。
 
-进入Ubuntu时由systemd服务还原，若在菜单改选Android则由模块的`service.sh`还原。中断或服务未运行时，菜单可能继续预选Ubuntu。此时手动选择所需入口，确认服务恢复主题后再卸载模块。遇到未知主题或不同固件时，停止操作，保留文件。恢复服务只能撤销本工具识别的内容，无法修复断电导致的FAT损坏。
+Ubuntu由systemd服务还原，Android由模块的`service.sh`还原。在菜单中改选另一端时，实际启动的系统也能还原。重启请求被拒绝时，发起端仅撤销自己选定的方向。中断或服务未运行时，菜单可能继续保持2秒倒计时。此时手动选择所需入口，确认服务恢复主题后再卸载模块。遇到未知主题时保留文件。引导文件变动会阻止预检和新选择。恢复或取消时仍可撤销内容完全匹配的临时主题。恢复服务只能撤销本工具识别的内容，无法修复断电导致的FAT损坏。
 
 ## 把安装包送到Android
 
 普通的本地文件传输即可。已在rescue留有1.0原包的同一台设备还可使用[导出工具](../scripts/export-cold.sh)。它依赖attr、e2fsprogs和util-linux。`sudo bash scripts/export-cold.sh --test "$RESCUE_IMAGE"`只使用本机rescue副本，在临时目录演练并读回。`--rescue`会写入实际rescue卷，要求设备型号、分区标签、大小、文件系统、挂载状态和1.0原包的Android安全标签均匹配。已有目标文件时停止，不会覆盖。
 
-如果已通过上述导出工具传输，在Android中授予MT管理器Root权限后，在一个窗格打开`/mnt/rescue`，另一个窗格打开`/storage/emulated/0/Download`。长按`PianoSwitch-Cold-1.2.zip`选择复制。只复制这一个包。SukiSU Nova的模块页选择从本地安装，然后选下载目录里的ZIP。导入与“执行”分开，点击“执行”前先保存工作。
+如果已通过上述导出工具传输，在Android中授予MT管理器Root权限后，在一个窗格打开`/mnt/rescue`，另一个窗格打开`/storage/emulated/0/Download`。长按`PianoSwitch-Cold-1.3.zip`选择复制。SukiSU Nova的模块页选择从本地安装，然后选下载目录里的ZIP。导入与“执行”分开，点击“执行”前先保存工作。
 
 ## 实机检查
 
-2026-12-29从Ubuntu Hall启动后，`menu`在普通用户下返回`hall`，还原服务未发现待撤销的请求。Cold 1.2使用本机四项菜单的只读ESP副本打包。Ubuntu与SukiSU Nova v3.0.0的BusyBox分别通过内存副本测试，覆盖选择、重挂载读回、两端还原、暂存中断、清单不完整、请求冲突、主题变化和引导文件缺失。卸载后FAT检查通过。Ubuntu侧已安装Cold 1.2，并从隔离的只读挂载确认实机四项菜单和主题。GNOME Shell 50.1独立Wayland会话通过菜单顺序、重复打开、停用和重启扩展测试，点击入口后打开原确认窗口，取消后未进入授权。Android侧安装、两端实际重启和还原仍待验证。
+2026-12-29从Ubuntu Hall启动后，`menu`在普通用户下返回`hall`，还原服务未发现待撤销的请求。Cold 1.3使用本机四项菜单的只读ESP副本打包。Ubuntu与SukiSU Nova v3.0.0的BusyBox分别通过内存副本测试，覆盖双向选择、重挂载读回、两端还原、旧版请求、分方向取消、暂存中断、清单不完整、请求冲突、主题变化和引导文件缺失。卸载后FAT检查通过。GNOME Shell 50.1独立Wayland会话通过菜单顺序、重复打开、停用和重启扩展测试，点击入口后打开原确认窗口，取消后未进入授权。Android侧安装、两端实际重启和还原仍待验证。
 
-`journalctl -b -u piano-cold-restore.service -o cat`区分无待办、已还原Ubuntu临时选择、清理了中断的暂存文件。`journalctl -t piano-switch -o cat`可查Ubuntu写入并读回单次请求的记录，Android端用`logcat -d -s PianoSwitch`检查本次开机日志。日志只说明执行过的步骤，不能单独证明另一系统成功启动。运行只读预检，确认菜单已恢复再移除用户入口或停用服务。
+`journalctl -b -u piano-cold-restore.service -o cat`可查看还原方向、清理暂存文件或没有待办的记录。`journalctl -t piano-switch -o cat`可查Ubuntu写入并读回单次请求的记录，Android端用`logcat -d -s PianoSwitch`检查本次开机日志。日志只说明执行过的步骤，不能单独证明另一系统成功启动。运行只读预检，确认菜单已恢复再移除用户入口或停用服务。
 2026-12-28用两项菜单和Cold 1.1在Ubuntu 26.04、Linux 7.4.0-rc2-piano113上完成当前启动环境只读检查和生成包内容检查。ESP副本测试分别使用Ubuntu的BusyBox和[SukiSU Nova v3.0.0所带的ARM64 BusyBox](https://github.com/SukiSU-Nova/SukiSU-Nova/tree/c60f21b9e00e35e898f8d21e0612465b76b9beec/userspace/ksud/bin/aarch64)，两次都通过。测试范围为主题选择和还原，未运行Android的挂载、关机和开机服务。实机已通过手动选菜单往返。SukiSU安装、自动选择及实机还原仍需实际启动确认。

@@ -20,7 +20,7 @@ PianoCore基于[yzddmr6的Ubuntu移植项目](https://github.com/yzddmr6/xiaomip
 
 首次安装Ubuntu会清除Android数据。请先阅读[上游安装须知](docs/UBUNTU.md#️-安装前请阅读)，准备可恢复的独立备份，并确认当前启动方式。下载系统镜像请使用[上游发布页](https://github.com/yzddmr6/xiaomipad-8pro-mainline/releases)。
 
-**已有HyperOS和Ubuntu两个Visor入口的设备**请先核对[适用条件](platform/boot/switch/docs/cold.md)。上游默认切换工具会写入启动镜像。这里的正常重启切换使用原有菜单，关闭当前系统及应用。切换前请保存工作。
+**Visor已列出HyperOS和Ubuntu的设备**请先核对[适用条件](platform/boot/switch/docs/cold.md)。上游默认切换工具会写入启动镜像。这里的正常重启切换使用原有菜单，关闭当前系统及应用。切换前请保存工作。先安装Ubuntu端Cold 1.3，再导入同版Android模块。从Android切到常规Ubuntu及本次会话返回时，Visor留出2秒手动改选。实机自动往返尚待验证。
 
 ## 硬件支持
 
