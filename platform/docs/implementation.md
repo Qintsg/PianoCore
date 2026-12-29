@@ -42,6 +42,10 @@ HyperOS和Ubuntu均可通过手动点选Visor菜单进入。最近一次往返�
 
 正常重启会关闭应用。判断自动往返是否成功，需要同时看到发起端读回目标、固件自动选择、目标系统完成启动以及菜单恢复。单次服务退出成功只说明服务完成了当次工作。检查入口和日志位置见[切换说明](../boot/switch/docs/cold.md)。
 
+### 2026-12-29 · 四项启动菜单
+
+Visor 1.5.7在本次启动报告中依次列出HyperOS、Ubuntu、Ubuntu Auth和Ubuntu Hall，实际选中第四项。Ubuntu仍使用`7.4.0-rc2-piano113`，还原服务没有发现待撤销的请求。[Cold 1.2](../boot/switch/docs/cold.md#实机检查)已用本机只读EFI副本打包。Ubuntu和SukiSU Nova的BusyBox在内存副本上均通过选择、撤销和冲突检查。从Android返回时目标仍为第二项常规Ubuntu。实机自动往返待验证。
+
 ## 2026-12-28至29日 · 交替休眠
 
 ### 独立存储和早期映射

@@ -40,7 +40,11 @@ fi
 
 # 恢复只撤销自己的精确内容，允许在升级导致其他文件变动后撤销。
 if [ "$1" = status ] || [ "$1" = choose-ubuntu ]; then
-    sha256sum -c "$base/profile.sha256" >/dev/null || fail '引导文件已变化，请重新核对本机启动配置。'
+    # 只核对这四个固定路径，缺行、多行或名称不同的清单不能通过。
+    records=$(sha256sum EFI/BOOT/BOOTAA64.EFI EFI/tools/AndroidBoot.efi \
+        EFI/tools/PianoGunyah.efi EFI/visor/boot.conf) || fail '无法读取引导文件。'
+    printf '%s\n' "$records" | cmp -s - "$base/profile.sha256" ||
+        fail '引导文件已变化，请重新核对本机启动配置。'
     for item in EFI/piano/Image EFI/piano/initrd.img EFI/piano/piano.dtb; do
         [ -s "$item" ] && [ -f "$item" ] || fail "缺少Ubuntu引导文件 $item。"
     done

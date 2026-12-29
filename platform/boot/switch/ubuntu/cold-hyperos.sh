@@ -22,6 +22,25 @@ matches() {
     shift
     printf '%s\000' "$@" | iconv -f UTF-8 -t UTF-16LE | cmp -s -i 4:0 "$path" -
 }
+current_menu() {
+    local entries=$vars/LoaderEntries-$guid selected=$vars/LoaderEntrySelected-$guid
+    matches "$vars/LoaderInfo-$guid" 'Visor 1.5.7' || die 'Visor版本已改变。'
+    if matches "$entries" hyperos ubuntu; then
+        matches "$selected" ubuntu || die '无法确认当前系统。'
+        echo dual
+    elif matches "$entries" hyperos ubuntu ubuntu-auth ubuntu-hall; then
+        matches "$selected" ubuntu || matches "$selected" ubuntu-auth ||
+            matches "$selected" ubuntu-hall || die '无法确认当前系统。'
+        echo hall
+    else
+        die 'Visor菜单顺序已改变。'
+    fi
+}
+# 只读查询用于打包前辨认当前菜单，不检查或登记启动请求。
+if [[ $# == 1 && $1 == menu ]]; then
+    current_menu
+    exit 0
+fi
 [[ $EUID == 0 && $# == 1 ]] || die '需要以管理员身份检查或切换。'
 case "$1" in check|reboot-hyperos) ;; *) exit 2 ;; esac
 exec 9>/run/piano-switch-hyperos.lock
@@ -39,15 +58,13 @@ if pgrep '^(qemu-system-|crosvm$|VBoxHeadless$|vmware-vmx$)' >/dev/null; then
 fi
 [[ -x /usr/bin/logger ]] || die '缺少系统日志命令。'
 [[ -x /usr/bin/bootctl && -w $vars ]] || die '需要bootctl和可写的UEFI变量文件系统。'
-matches "$vars/LoaderInfo-$guid" 'Visor 1.5.7' || die 'Visor版本已改变。'
-matches "$vars/LoaderEntries-$guid" hyperos ubuntu || die 'Visor菜单顺序已改变。'
-matches "$vars/LoaderEntrySelected-$guid" ubuntu || die '无法确认当前系统。'
+current_menu | cmp -s - "$base/menu" || die '本次启动菜单与切换器配置不同。'
 for pending in "$vars"/{BootNext,LoaderEntryDefault,LoaderEntryOneShot,LoaderConfigTimeoutOneShot}-*; do
     [[ ! -e $pending ]] || die '已有其他启动选择。'
 done
 /bin/sh "$base/cold-esp.sh" check
 if [[ $1 == check ]]; then
-    echo '当前入口为Ubuntu，Visor 1.5.7和HyperOS入口已确认。'
+    echo '已确认Ubuntu入口、Visor 1.5.7和HyperOS入口。'
     echo '只读检查通过，没有写入启动目标。'
     exit 0
 fi

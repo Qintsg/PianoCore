@@ -10,7 +10,7 @@ export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 [[ $EUID == 0 && $# -ge 1 ]]
 base=$(cd "$(dirname "$0")/.." && pwd -P)
-name=PianoSwitch-Cold-1.1.zip
+name=PianoSwitch-Cold-1.2.zip
 src=$base/private/$name
 [[ -s $src && -f $src && ! -L $src ]]
 unzip -p "$src" module.prop | cmp - "$base/android/cold/module.prop"

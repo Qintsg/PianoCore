@@ -6,40 +6,75 @@
 # 在实机ESP的内存副本上验证安装包的BusyBox写入、跨挂载读回和两端撤销。
 set -euo pipefail
 umask 077
-[[ $EUID != 0 && $# == 1 && -f $1 && ! -L $1 ]]
+[[ $EUID != 0 ]]
+# GNOME会抢先挂载新出现的回环设备，测试进程退出时自动恢复桌面行为。
+if [[ $# == 1 && :${XDG_CURRENT_DESKTOP:-}: == *:GNOME:* ]]; then
+    exec gnome-session-inhibit --inhibit=automount --reason='验证Visor内存副本' bash "$0" --inhibited "$1"
+fi
+if [[ $# == 2 && $1 == --inhibited ]]; then shift; fi
+[[ $# == 1 && -f $1 && ! -L $1 ]]
 busybox_bin=$(command -v "${BUSYBOX:-busybox}")
 [[ $busybox_bin == /* && -x $busybox_bin ]]
 base=$(cd "$(dirname "$0")/.." && pwd -P)
 [[ $(stat -c %s "$1") == 536870912 ]]
 [[ $(findmnt -n -o FSTYPE -T /dev/shm) == tmpfs ]]
 work=$(mktemp -d /dev/shm/piano-cold.XXXXXXXX)
-esp=$work/esp
 img=$work/loop.img
-loop=
+lookup_loop() {
+    loop=$(losetup -n -O NAME -j "$img")
+}
+check_loop() {
+    [[ $loop =~ ^/dev/loop[0-9]+$ ]]
+    [[ $(cat "/sys/class/block/${loop##*/}/loop/backing_file") == "$img" ]]
+}
+unmount_lab() {
+    check_loop
+    udisksctl unmount --no-user-interaction -b "$loop" >/dev/null
+}
+detach_lab() {
+    check_loop
+    udisksctl loop-delete --no-user-interaction -b "$loop"
+    lookup_loop
+    [[ -z $loop ]]
+}
 cleanup() {
-    if mountpoint -q "$esp"; then sudo -n umount "$esp" || exit 1; fi
-    if [[ -n $loop ]]; then sudo -n losetup --detach "$loop" || exit 1; fi
+    if [[ -e $img ]]; then
+        lookup_loop
+        if [[ -n $loop ]]; then
+            check_loop
+            if findmnt -n -S "$loop" >/dev/null; then
+                unmount_lab
+                lookup_loop
+            fi
+            if [[ -n $loop ]]; then detach_lab; fi
+        fi
+    fi
     rm -r -- "$work"
 }
 trap cleanup EXIT
-mkdir "$esp" "$work/pkg"
+mkdir "$work/pkg"
 cp -- "$1" "$img"
 chmod 0600 "$img"
-loop=$(sudo -n losetup --find --show "$img")
-[[ $loop =~ ^/dev/loop[0-9]+$ ]]
-[[ $(losetup --noheadings --output BACK-FILE "$loop") == "$img" ]]
-unzip -q "$base/private/PianoSwitch-Cold-1.1.zip" -d "$work/pkg"
+udisksctl loop-setup --no-user-interaction --no-partition-scan -f "$img" >/dev/null
+lookup_loop
+check_loop
+unzip -q "$base/private/PianoSwitch-Cold-1.2.zip" -d "$work/pkg"
 cd "$work/pkg"
 cmp cold-theme.sh "$base/runtime/cold-theme.sh"
 cmp cold-esp.sh "$base/runtime/cold-esp.sh"
 for file in "$base"/android/cold/*; do cmp "$file" "$(basename "$file")"; done
 for name in stock-theme.conf ubuntu-theme.conf profile.sha256; do
-    cmp "$name" "$base/private/cold/$name"
+    cmp "$name" "$base/private/cold-1.2/$name"
 done
 mount_lab() {
-    sudo -n mount -t vfat -o "$1,uid=$UID,umask=077,nosuid,nodev,noexec" "$loop" "$esp"
+    check_loop
+    udisksctl mount --no-user-interaction -t vfat -o "$1,noexec,umask=077" -b "$loop" >/dev/null
+    esp=$(findmnt -nro TARGET -t vfat -S "$loop")
+    [[ $(stat -c '%u:%a' "$esp") == "$UID:700" ]]
     [[ $(findmnt -nro SOURCE --mountpoint "$esp") == "$loop" ]]
     [[ ,$(findmnt -nro VFS-OPTIONS --mountpoint "$esp"), == *",$1,"* ]]
+    theme=$esp/EFI/visor/themes/twilight.conf
+    temp=$esp/EFI/visor/themes/piano.tmp
 }
 android() {
     ASH_STANDALONE=1 "$busybox_bin" sh ./cold-theme.sh "$1" "$esp"
@@ -53,18 +88,23 @@ expect_refusal() {
     [[ $status == 3 ]]
 }
 mount_lab rw
-theme=$esp/EFI/visor/themes/twilight.conf
-temp=$esp/EFI/visor/themes/piano.tmp
 [[ $(android status) == original ]]
 cp "$theme" "$work/original"
 cp "$esp/EFI/visor/boot.conf" "$work/menu"
+# 缺少菜单记录时，即便已登记的三个程序均匹配，也必须停止。
+cp profile.sha256 "$work/profile"
+head -n 3 "$work/profile" > profile.sha256
+expect_refusal linux_theme status
+expect_refusal android choose-ubuntu
+cmp "$theme" "$work/original"
+cp "$work/profile" profile.sha256
 for restore in linux_theme android; do
     android choose-ubuntu
-    sudo -n umount "$esp"
+    unmount_lab
     mount_lab ro
     [[ $(linux_theme status) == ubuntu ]]
     cmp ubuntu-theme.conf "$theme"
-    sudo -n umount "$esp"
+    unmount_lab
     mount_lab rw
     expect_refusal android choose-ubuntu
     "$restore" restore
@@ -84,10 +124,13 @@ cmp "$theme" "$work/original"
 mkdir "$esp/EFI/visor/next-os.lock"
 expect_refusal android choose-ubuntu
 rmdir "$esp/EFI/visor/next-os.lock"
-# AndroidBoot缺失时不可登记。
-mv "$esp/EFI/tools/AndroidBoot.efi" "$work/AndroidBoot.efi"
-expect_refusal android choose-ubuntu
-mv "$work/AndroidBoot.efi" "$esp/EFI/tools/AndroidBoot.efi"
+# 无论哪种菜单，四个绑定文件缺少任意一个时都要阻止切换。
+for item in BOOT/BOOTAA64.EFI tools/AndroidBoot.efi tools/PianoGunyah.efi visor/boot.conf; do
+    mv "$esp/EFI/$item" "$work/absent"
+    expect_refusal linux_theme status
+    expect_refusal android choose-ubuntu
+    mv "$work/absent" "$esp/EFI/$item"
+done
 # 任一Ubuntu引导文件缺失时拒绝选择，已有请求仍然可以还原。
 for item in Image initrd.img piano.dtb; do
     android choose-ubuntu
@@ -113,8 +156,7 @@ cmp "$theme" "$work/menu"
 cp "$work/original" "$theme"
 cmp "$work/menu" "$esp/EFI/visor/boot.conf"
 [[ $(android status) == original ]]
-sudo -n umount "$esp"
-sudo -n losetup --detach "$loop"
-loop=
+unmount_lab
+detach_lab
 fsck.fat -n "$img"
 echo '已验证重挂载、两端撤销、中断、冲突和引导变动拒绝。'

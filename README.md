@@ -24,11 +24,11 @@ PianoCore基于[yzddmr6的Ubuntu移植项目](https://github.com/yzddmr6/xiaomip
 
 ## 硬件支持
 
-[上游硬件支持表](docs/UBUNTU.md#硬件支持)列出发行版的完整支持范围。下表记录截至2026-12-28在一台BOE屏平板上的验证结果。
+[上游硬件支持表](docs/UBUNTU.md#硬件支持)列出发行版的完整支持范围。下表记录截至2026-12-29在一台BOE屏平板上的验证结果。
 
 | 项目 | 已验证 | 仍需确认 |
 | --- | --- | --- |
-| Ubuntu与HyperOS | 两个入口都能手动启动，默认项为HyperOS。Ubuntu预检和EFI副本上的双向还原通过 | Android模块导入、自动选中目标并往返 |
+| Ubuntu与HyperOS | 两套系统都能手动启动，默认项为HyperOS。已在四项菜单的EFI副本上验证选择与还原 | 四项菜单完整预检、Android模块导入和自动往返 |
 | Gunyah | Ubuntu启动时能取得资源管理器信息，驱动曾创建设备节点 | 9216MiB来宾在`MEM_ACCEPT`阶段返回`0x9` |
 | 触控笔、键盘和触控板 | 焦点触控笔Pro可登记和移动，键盘与触控板可用 | Codex部分区域点击、键盘重连认证 |
 | 侧边指纹 | Android驱动对象已部分链接 | Ubuntu尚未发现指纹设备 |

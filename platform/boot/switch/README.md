@@ -2,7 +2,7 @@
 
 小米平板8 Pro（piano）的Ubuntu与HyperOS切换工具。[PianoCore](../../README.md)在这里维护两种启动流程。
 
-使用[正常重启切换](docs/cold.md)前请保存工作。Ubuntu端从桌面发起，Android端从SukiSU Nova执行。当前正常切换模块为`PianoSwitch-Cold-1.1.zip`。已在实机EFI副本上验证写入、读回和撤销，尚未完成实机双向重启。
+使用[正常重启切换](docs/cold.md)前请保存工作。Ubuntu端从桌面发起，Android端从SukiSU Nova执行。`PianoSwitch-Cold-1.2.zip`可以绑定两项菜单或追加了Auth、Hall的四项菜单。从Android返回时选择第二项常规Ubuntu。四项菜单尚未实测自动往返。
 
 [保留应用的交替休眠](docs/usage.md)仍在研究。[UFS离线接口检查](../../kernel/android/gki.md)已通过。量产固件的跨启动授权、五项存储配置和实机恢复仍待确认。不要刷入实验补丁或在日常设备上触发休眠。
 
@@ -10,7 +10,7 @@
 
 | 功能 | 已验证范围 | 尚缺条件 |
 | --- | --- | --- |
-| 正常重启切换 | Ubuntu已安装并通过只读预检，Android模块1.1已打包 | Android导入和实际双向启动 |
+| 正常重启切换 | 已用本机四项菜单打包1.2，在EFI副本上通过两端还原测试 | 四项菜单完整预检、Android导入和双向自动启动 |
 | Visor一次性启动请求 | 在EFI副本上写入、撤销、拒绝覆盖 | 实机引导、失败回退 |
 | 独立加密卷 | 临时ext4和F2FS卷卸载后重建映射并只读解锁 | 独立于休眠文件系统的可信映射与授权 |
 | 读写隔离 | Ubuntu临时块设备的并发读写测试，Android 6.6.118内核与96个模块链接 | 原厂驱动、恢复回调和异常断电验证 |
