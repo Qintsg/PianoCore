@@ -53,3 +53,20 @@ bash check-build.sh "$KERNEL_SRC" "$STOCK_MODULES"
 | `ufshcd_qti_hba_init_crypto_capabilities` | 原厂`0xb8fafb01`，使用pahole的本地构建为`0xf0dc2f2c`。完整兼容性检查返回失败 |
 
 UFS符号涉及`struct ufs_hba`及它引用的类型。用LLVM 18和21复核时，本地导出均为`0xf0dc2f2c`。本机的原厂模块包含独立的主机分配、控制器启动和内联加密实现。保留整组原厂模块和内核版本检查，不要把本目录的模块装进原厂系统。原厂授权和恢复条件见[内核隔离说明](../../boot/switch/docs/kernel.md)。
+
+## 2026-12-29的QTEE通信检查
+
+沿用上表的小米内核、MCA和三份配置，启用`90a41a7`中的休眠保护，用Clang和LLD 18.1.8编译下表的8个ARM64对象。外部对象`smcinvoke_dlkm.o`使用[piano-LAB的Kbuild](https://github.com/piano-LAB/android_kernel_xiaomi_sm8750-modules/blob/c342162f7a54c14e13b9872962d341f47004bf75/qcom/opensource/securemsm-kernel/Kbuild#L33-L48)和[SI Core配置](https://github.com/piano-LAB/android_kernel_xiaomi_sm8750-modules/blob/c342162f7a54c14e13b9872962d341f47004bf75/qcom/opensource/securemsm-kernel/config/sec-kernel_defconfig_si_core.conf#L4)，选中`si_core_xts`。编译时，`qseecom_api.h`和`qseecom.h`均提示该头文件将弃用。
+
+| 调用方 | 这组对象中提供直接调用目标的对象 |
+| --- | --- |
+| `ufs_qcom` | `ufshcd-crypto-qti`、`qcom_ice` |
+| `ufshcd-crypto-qti` | `qcom_ice` |
+| `qcom_ice` | `qcom-scm` |
+| `smcinvoke_dlkm` | `si_core_module`、`mem_object`、`qseecom_proxy`、`qcom-scm` |
+| `mem_object` | `si_core_module`、`qcom-scm` |
+| `si_core_module` | `qseecom_proxy`、`qcom-scm` |
+
+用pyelftools 0.33读取ELF符号表和可执行段的重定位记录。将未定义的全局符号与组内其他对象的定义及`__export_symbol_`声明配对，再检查`R_AARCH64_CALL26`或`R_AARCH64_JUMP26`。按调用对象和目标符号去重，共41项。这里只检查组内直接引用，未链接成可加载的原厂模块。
+
+例如，`smcinvoke_dlkm`向代理登记回调，`si_core_module`通过同一代理处理旧式监听器请求。登记的[旧式监听器回调](https://github.com/piano-LAB/android_kernel_xiaomi_sm8750-modules/blob/c342162f7a54c14e13b9872962d341f47004bf75/qcom/opensource/securemsm-kernel/smcinvoke/si_core_xts/qseecom.c#L221-L239)直接返回`-EOPNOTSUPP`。[对象回调另有等待条件](../../boot/switch/docs/qtee.md#qtee请求在等谁)。恢复内核仍需要厂商确认授权服务能在用户进程冻结时完成请求。
