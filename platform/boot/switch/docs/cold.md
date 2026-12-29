@@ -35,9 +35,15 @@ bash ubuntu/install-cold.sh --from-1.1
 
 两端预检都要求实机的`BOOTAA64.EFI`、`AndroidBoot.efi`、`PianoGunyah.efi`和完整`boot.conf`与打包清单一致，检查常规Ubuntu所需的内核、initrd和设备树是否存在，并核对主题及未完成请求。两个测试入口的独立加载器和资源文件不在这四个绑定文件内。预检失败时保留现状，重新取得当前ESP副本核查。
 
+### GNOME电源菜单
+
+已装Cold的GNOME Shell 50用户可在本目录运行`gjs -m ubuntu/install-power-menu.js`。安装器保留当前用户的其他扩展设置，用原启动器创建电源菜单项，核对内容后从应用列表移除独立图标。新扩展在下次登录加载。当前会话仍可运行`/usr/local/lib/piano-switch/cold-launch.sh`，只检查时加参数`check`。
+
+打开右上角快捷设置，点电源图标，选择“切换到HyperOS…”。入口跟随GNOME的重启权限，确认窗口默认取消。安装器用`NoDisplay=true`隐藏用户级Cold入口，并保留桌面ID，避免收藏栏改用发行版同名命令。要恢复应用列表显示，在本目录运行`cp ubuntu/piano-switch-to-android.desktop "${XDG_DATA_HOME:-$HOME/.local/share}/applications/"`，再停用扩展。请保留用户级文件。
+
 ## 两端如何操作
 
-- **Ubuntu到HyperOS**。在应用列表点“切换到HyperOS”，确认保存工作并完成系统授权。程序核对当前菜单及单次启动请求，写入`LoaderEntryOneShot=hyperos`并读回，然后请求systemd正常重启。发现已装入的kexec内核、待切换的根目录、虚拟机或待处理的关机任务时停止。重启命令要求经过固件，保留[系统关机阻止检查](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html#reboot)。若请求失败，会尝试撤销本次选择。
+- **Ubuntu到HyperOS**。从电源菜单或应用列表打开“切换到HyperOS”，确认保存工作并完成系统授权。程序核对当前菜单及单次启动请求，写入`LoaderEntryOneShot=hyperos`并读回，然后请求systemd正常重启。发现已装入的kexec内核、待切换的根目录、虚拟机或待处理的关机任务时停止。重启命令要求经过固件，保留[系统关机阻止检查](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html#reboot)。若请求失败，会尝试撤销本次选择。
 - **HyperOS到Ubuntu**。用有Root权限的文件管理器把`PianoSwitch-Cold-1.2.zip`复制到下载目录，从SukiSU Nova的模块页选择本地ZIP导入。导入只做预检。若管理器声明支持热安装，模块会按[SukiSU Nova的安装脚本](https://github.com/SukiSU-Nova/SukiSU-Nova/blob/c60f21b9e00e35e898f8d21e0612465b76b9beec/userspace/ksud/src/installer.sh)申请立即启用。以管理器的生效提示为准。点击“PianoSwitch · 重启到Ubuntu”的“执行”会立即请求重启。
 
 ## 选择与恢复
@@ -56,7 +62,7 @@ Android原厂内核没有提供可用的efivarfs写入路径。Visor 1.5.7的[�
 
 ## 实机检查
 
-2026-12-29从Ubuntu Hall启动后，`menu`在普通用户下返回`hall`，还原服务未发现待撤销的请求。Cold 1.2使用本机四项菜单的只读ESP副本打包。Ubuntu与SukiSU Nova v3.0.0的BusyBox分别通过内存副本测试，覆盖选择、重挂载读回、两端还原、暂存中断、清单不完整、请求冲突、主题变化和引导文件缺失。卸载后FAT检查通过。实际安装、两端预检和自动往返还需在两套系统运行时验证。
+2026-12-29从Ubuntu Hall启动后，`menu`在普通用户下返回`hall`，还原服务未发现待撤销的请求。Cold 1.2使用本机四项菜单的只读ESP副本打包。Ubuntu与SukiSU Nova v3.0.0的BusyBox分别通过内存副本测试，覆盖选择、重挂载读回、两端还原、暂存中断、清单不完整、请求冲突、主题变化和引导文件缺失。卸载后FAT检查通过。Ubuntu侧已安装Cold 1.2，并从隔离的只读挂载确认实机四项菜单和主题。GNOME Shell 50.1独立Wayland会话通过菜单顺序、重复打开、停用和重启扩展测试，点击入口后打开原确认窗口，取消后未进入授权。Android侧安装、两端实际重启和还原仍待验证。
 
 `journalctl -b -u piano-cold-restore.service -o cat`区分无待办、已还原Ubuntu临时选择、清理了中断的暂存文件。`journalctl -t piano-switch -o cat`可查Ubuntu写入并读回单次请求的记录，Android端用`logcat -d -s PianoSwitch`检查本次开机日志。日志只说明执行过的步骤，不能单独证明另一系统成功启动。运行只读预检，确认菜单已恢复再移除用户入口或停用服务。
 2026-12-28用两项菜单和Cold 1.1在Ubuntu 26.04、Linux 7.4.0-rc2-piano113上完成当前启动环境只读检查和生成包内容检查。ESP副本测试分别使用Ubuntu的BusyBox和[SukiSU Nova v3.0.0所带的ARM64 BusyBox](https://github.com/SukiSU-Nova/SukiSU-Nova/tree/c60f21b9e00e35e898f8d21e0612465b76b9beec/userspace/ksud/bin/aarch64)，两次都通过。测试范围为主题选择和还原，未运行Android的挂载、关机和开机服务。实机已通过手动选菜单往返。SukiSU安装、自动选择及实机还原仍需实际启动确认。

@@ -1,0 +1,8 @@
+{
+    "uuid": "piano-switch@qintsg.github.io",
+    "name": "PianoCore 电源菜单",
+    "description": "从GNOME电源菜单切换到HyperOS，切换前确认保存工作。",
+    "shell-version": [
+        "50"
+    ]
+}

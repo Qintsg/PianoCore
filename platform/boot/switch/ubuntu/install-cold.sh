@@ -51,7 +51,13 @@ if [[ -n $previous ]]; then
         required=(profile.sha256 stock-theme.conf ubuntu-theme.conf)
     fi
 fi
-if [[ -e $apps/$name ]]; then cmp "$reference/ubuntu/$name" "$apps/$name"; fi
+desktop=ubuntu/$name
+if [[ -e $apps/$name ]] && ! cmp -s "$reference/$desktop" "$apps/$name"; then
+    gjs -m ubuntu/hidden-desktop.js "$reference/$desktop" "$work/$name"
+    cmp "$work/$name" "$apps/$name"
+    gjs -m ubuntu/hidden-desktop.js "$desktop" "$work/$name"
+    desktop=$work/$name
+fi
 if [[ -e /etc/systemd/system/$unit ]]; then cmp "$reference/ubuntu/$unit" "/etc/systemd/system/$unit"; fi
 if [[ -e $dest ]]; then
     [[ $(stat -c '%u:%g:%a' "$dest") == 0:0:755 ]]
@@ -71,6 +77,9 @@ sudo install -m 0644 "ubuntu/$unit" "/etc/systemd/system/$unit"
 sudo systemctl daemon-reload
 sudo systemctl enable "$unit"
 systemctl is-enabled "$unit"
-install -Dm 0644 "ubuntu/$name" "$apps/$name"
+mkdir -p "$apps"
+stage=$(mktemp "$apps/.piano-cold.XXXXXXXX")
+install -m 0644 "$desktop" "$stage"
+mv -T "$stage" "$apps/$name"
 desktop-file-validate "$apps/$name"
 echo '已安装当前用户入口和下次启动的恢复服务。'
