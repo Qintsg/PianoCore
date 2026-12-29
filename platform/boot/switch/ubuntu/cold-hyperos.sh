@@ -57,7 +57,7 @@ if pgrep '^(qemu-system-|crosvm$|VBoxHeadless$|vmware-vmx$)' >/dev/null; then
     die '有虚拟机正在运行，请先正常关机。'
 fi
 [[ -x /usr/bin/logger ]] || die '缺少系统日志命令。'
-arrival=/run/piano-cold-from-android
+arrival=/run/piano-cold-from-android-1.3.1
 route=variable
 if [[ -e $arrival || -L $arrival ]]; then
     [[ -d $arrival && ! -L $arrival && $(stat -c %u:%g:%a "$arrival") == 0:0:700 ]] ||
@@ -74,7 +74,7 @@ done
 if [[ $1 == check ]]; then
     echo '已确认Ubuntu入口、Visor 1.5.7和HyperOS入口。'
     if [[ $route == theme ]]; then
-        echo '本次由Cold 1.3进入，可使用2秒返回菜单。'
+        echo '本次由Cold 1.3.1进入，可使用2秒返回菜单。'
     else
         echo '本次使用Visor单次启动变量。'
     fi

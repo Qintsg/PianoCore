@@ -11,7 +11,7 @@ case "$1" in
     check|choose-ubuntu|choose-hyperos|cancel-ubuntu|cancel-hyperos|restore) ;;
     *) exit 2 ;;
 esac
-arrival=/run/piano-cold-from-android
+arrival=/run/piano-cold-from-android-1.3.1
 base=$(cd "$(dirname "$0")" && pwd -P)
 if [ -x /system/bin/getprop ]; then
     case "$1" in choose-hyperos|cancel-hyperos) exit 3 ;; esac
@@ -95,7 +95,7 @@ case "$1:$state" in
     choose-ubuntu:original) expect=ubuntu ;;
     choose-hyperos:original) expect=hyperos ;;
     cancel-*:original) exit 0 ;;
-    restore:ubuntu|restore:hyperos|restore:legacy|restore:staged|\
+    restore:ubuntu|restore:hyperos|restore:legacy|restore:v13-ubuntu|restore:v13-hyperos|restore:staged|\
     cancel-ubuntu:ubuntu|cancel-hyperos:hyperos|cancel-*:staged) expect=original ;;
     *) echo "存在待处理状态 $state，停止操作。" >&2; exit 4 ;;
 esac
@@ -111,8 +111,8 @@ if [ -z "$runner" ] && [ "$1:$state" = restore:ubuntu ]; then
     mkdir "$arrival"
 fi
 case "$state:$expect" in
-    ubuntu:original|legacy:original) echo '已还原Android发起的Ubuntu临时选择。' ;;
-    hyperos:original) echo '已还原Ubuntu发起的HyperOS临时选择。' ;;
+    ubuntu:original|legacy:original|v13-ubuntu:original) echo '已还原Android发起的Ubuntu临时选择。' ;;
+    hyperos:original|v13-hyperos:original) echo '已还原Ubuntu发起的HyperOS临时选择。' ;;
     original:hyperos) echo '已读回HyperOS临时选择并卸载EFI。' ;;
     staged:original) echo '已清理中断的临时选择并核对原主题。' ;;
     original:ubuntu) echo '已读回Ubuntu临时选择并卸载EFI。' ;;

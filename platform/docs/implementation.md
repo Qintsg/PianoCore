@@ -48,7 +48,7 @@ Visor 1.5.7在本次启动报告中依次列出HyperOS、Ubuntu、Ubuntu Auth和
 
 ### 2026-12-29 · 电源菜单与切换时间
 
-[Cold 1.3](../boot/switch/docs/cold.md#选择与恢复)给主动选择留出2秒手动改选时间。Ubuntu只有在本次启动成功撤销新版Android请求后才使用2秒返回路径。按原菜单进入Ubuntu时保留单次启动变量。两个方向和旧版请求均通过内存副本的还原测试，实机总用时尚未测量。
+[Cold 1.3.1](../boot/switch/docs/cold.md#选择与恢复)给主动选择留出2秒手动改选时间。Ubuntu只有在本次启动成功撤销新版Android请求后才使用2秒返回路径。按原菜单进入Ubuntu时保留单次启动变量。两个方向和旧版请求均通过内存副本的还原测试。[隔离启动本机Visor](../boot/switch/docs/cold.md#隔离验证visor选择)时，两个按名称选择的入口各显示2秒倒计时，原主题显示15秒。实机总用时尚未测量。
 
 GNOME Shell 50.1的独立Wayland会话中，电源菜单能打开Cold确认框，取消后没有发起授权。用户级桌面文件隐藏独立图标，保留原有菜单ID。
 

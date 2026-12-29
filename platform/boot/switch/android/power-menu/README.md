@@ -4,8 +4,8 @@
 
 ## 使用
 
-1. 先在Ubuntu安装Cold 1.3，再用SukiSU Nova导入配套的`PianoSwitch-Cold-1.3.zip`。若管理器提示待重启生效，请等到下次正常启动Android后再切换。已有两端1.2的设备也能用横滑确认，等待时间沿用1.2的设置。
-2. 安装`PianoPower-1.0.apk`，在支持Xposed API 82的LSPosed管理器中启用「PianoCore 电源菜单」，作用域只选「系统界面」即`com.android.systemui`。下次系统界面启动后加载。应用列表没有单独图标。
+1. 先在Ubuntu安装Cold 1.3.1，再用SukiSU Nova导入配套的`PianoSwitch-Cold-1.3.1.zip`。若管理器提示待重启生效，请等到下次正常启动Android后再切换。扩展只接受同机的1.3.1模块。
+2. 安装`PianoPower-1.0.1.apk`，在支持Xposed API 82的LSPosed管理器中启用「PianoCore 电源菜单」，作用域只选「系统界面」即`com.android.systemui`。下次系统界面启动后加载。应用列表没有单独图标。
 3. 保存工作，长按电源键。先左滑后回拉到中心再松手，菜单应保留。左滑至蓝色提示再松手会打开独立确认窗口，可以取消。只有点「重启到Ubuntu」才会向SukiSU申请本应用的Root权限。请勿给系统界面或小米插件单独授权。
 
 只允许持有`android.permission.STATUS_BAR_SERVICE`的调用方打开确认窗口。界面进程不调用su。确认程序仅允许主用户执行已安装Cold的固定动作，命令与外部传入的数据无关。SukiSU模块负责机型、启动槽、待处理维护任务和引导菜单的检查。可以在LSPosed中关闭本扩展，在下一次加载系统界面时恢复原菜单。
@@ -14,7 +14,7 @@
 
 ## 构建和验证
 
-在本目录执行`bash build.sh`，产物为`../../private/PianoPower-1.0.apk`。构建使用JDK 17、Android SDK平台23的公开编译接口、Ubuntu ARM64的aapt、zipalign、dx 1.16、apksigner 35.0.2，以及[官方Xposed API](https://api.xposed.info/)的82版编译依赖。清单要求Android 14及以上，目标API 37。只在小米平板8 Pro上启用。准备以下环境变量，路径使用绝对路径。
+在本目录执行`bash build.sh`，产物为`../../private/PianoPower-1.0.1.apk`。构建使用JDK 17、Android SDK平台23的公开编译接口、Ubuntu ARM64的aapt、zipalign、dx 1.16、apksigner 35.0.2，以及[官方Xposed API](https://api.xposed.info/)的82版编译依赖。清单要求Android 14及以上，目标API 37。只在小米平板8 Pro上启用。准备以下环境变量，路径使用绝对路径。
 
 | 变量 | 内容 |
 | --- | --- |

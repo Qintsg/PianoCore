@@ -19,12 +19,13 @@ unit=piano-cold-restore.service
 name=piano-switch-to-android.desktop
 scripts=(runtime/cold-{theme,esp}.sh ubuntu/cold-{launch,hyperos}.sh)
 previous=
-if [[ $# == 1 && ( $1 == --from-1.1 || $1 == --from-1.2 ) ]]; then
+if [[ $# == 1 && ( $1 == --from-1.1 || $1 == --from-1.2 || $1 == --from-1.3 ) ]]; then
     # 旧脚本来自本地仓库，设备专用清单和主题仍需保留本机原件。
     previous=$work/previous
     case "$1" in
         --from-1.1) revision=4751c1c72a2124e29fbc70af09b7117116ab2f14; old=cold ;;
         --from-1.2) revision=8ffa6b5f1e2fcb14e07d24644174fd9eae4b512b; old=cold-1.2 ;;
+        --from-1.3) revision=49b7cb22253b9382fa415cfdf52e1e1d17d9ea20; old=cold-1.3 ;;
     esac
     repo=$(git -C "$base" rev-parse --show-toplevel)
     mkdir -p "$previous/private/$old"
@@ -32,7 +33,10 @@ if [[ $# == 1 && ( $1 == --from-1.1 || $1 == --from-1.2 ) ]]; then
         "ubuntu/$unit" "ubuntu/$name" | tar -xC "$previous"
     install -m 0600 "$base/private/$old"/{profile.sha256,stock-theme.conf,ubuntu-theme.conf} \
         "$previous/private/$old/"
-    if [[ $old == cold-1.2 ]]; then
+    if [[ $old == cold-1.3 ]]; then
+        install -m 0600 "$base/private/$old"/{hyperos-theme.conf,legacy-theme.conf} "$previous/private/$old/"
+    fi
+    if [[ $old != cold ]]; then
         install -m 0600 "$base/private/$old/menu" "$previous/private/$old/"
     fi
 elif [[ $# == 2 && $1 == --previous ]]; then
@@ -52,8 +56,9 @@ systemd-analyze verify "ubuntu/$unit"
 [[ ! -L $apps/$name && ! -L $dest && ! -L /etc/systemd/system/$unit ]]
 # 升级时只替换能从旧版源码或本机配置逐项核实的文件。
 reference=.
-config=private/cold-1.3
-new_files=(profile.sha256 stock-theme.conf ubuntu-theme.conf hyperos-theme.conf legacy-theme.conf menu)
+config=private/cold-1.3.1
+v13=(profile.sha256 stock-theme.conf ubuntu-theme.conf hyperos-theme.conf legacy-theme.conf menu)
+new_files=("${v13[@]}" v13-ubuntu-theme.conf v13-hyperos-theme.conf)
 required=("${new_files[@]}")
 if [[ -n $previous ]]; then
     reference=$previous
@@ -64,9 +69,12 @@ if [[ -n $previous ]]; then
     elif [[ ! -e $dest/hyperos-theme.conf && ! -L $dest/hyperos-theme.conf ]]; then
         config=private/cold-1.2
         required=(profile.sha256 stock-theme.conf ubuntu-theme.conf menu)
+    elif [[ ! -e $dest/v13-ubuntu-theme.conf && ! -L $dest/v13-ubuntu-theme.conf ]]; then
+        config=private/cold-1.3
+        required=("${v13[@]}")
     fi
     # 上次若在目录交换后中断，允许用相同的升级命令补完服务和桌面入口。
-    if [[ $config == private/cold-1.3 ]]; then reference=.; fi
+    if [[ $config == private/cold-1.3.1 ]]; then reference=.; fi
 fi
 desktop=ubuntu/$name
 if [[ -e $apps/$name ]] && ! cmp -s "$reference/$desktop" "$apps/$name"; then
@@ -82,7 +90,7 @@ if [[ -e $dest ]]; then
         install -m 0600 "$reference/$file" "$work/installed/"
     done
 fi
-install -m 0600 "${scripts[@]}" "${new_files[@]/#/private/cold-1.3/}" "$work/"
+install -m 0600 "${scripts[@]}" "${new_files[@]/#/private/cold-1.3.1/}" "$work/"
 sudo /bin/bash "$work/cold-hyperos.sh" check
 sudo /bin/bash ubuntu/publish-cold.sh "$work" "$work/installed" /usr/local/lib /etc/systemd/system
 sudo systemctl daemon-reload

@@ -25,7 +25,7 @@ public final class ConfirmActivity extends Activity
             "cd /data/adb/modules/piano_switch_cold || exit 10; "
             + "test \"$(/system/bin/cmd activity get-current-user)\" = 0 || exit 11; "
             + "grep -Fxq id=piano_switch_cold module.prop && "
-            + "grep -Eq '^version=(1\\.2|1\\.3)$' module.prop || exit 12; "
+            + "grep -Fxq version=1.3.1 module.prop || exit 12; "
             + "exec /system/bin/sh ./action.sh";
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
     private AlertDialog dialog;
@@ -107,7 +107,7 @@ public final class ConfirmActivity extends Activity
         switch (status) {
         case 10:
         case 12:
-            return "请先在SukiSU Nova中安装并启用匹配的PianoSwitch Cold。";
+            return "请在SukiSU Nova中启用PianoSwitch Cold 1.3.1。";
         case 11:
             return "请回到平板主用户后再切换。";
         case -1:

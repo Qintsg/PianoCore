@@ -8,7 +8,7 @@
   为SystemUI单独提供切换确认窗口，应用本身没有桌面入口。
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.qintsg.pianopower" android:versionCode="1" android:versionName="1.0">
+    package="io.github.qintsg.pianopower" android:versionCode="2" android:versionName="1.0.1">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="37" />
     <application android:label="PianoCore 电源菜单" android:allowBackup="false"
         android:usesCleartextTraffic="false">

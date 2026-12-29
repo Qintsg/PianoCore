@@ -24,7 +24,7 @@ if [[ $EUID == 0 ]]; then
     [[ ! -e /run/piano-cold ]]
 fi
 scripts=(cold-{esp,theme,launch,hyperos}.sh)
-configs=(profile.sha256 stock-theme.conf ubuntu-theme.conf menu hyperos-theme.conf legacy-theme.conf)
+configs=(profile.sha256 stock-theme.conf ubuntu-theme.conf menu hyperos-theme.conf legacy-theme.conf v13-ubuntu-theme.conf v13-hyperos-theme.conf)
 stage=$(mktemp -d "$parent/.piano-switch.XXXXXXXX")
 cleanup() {
     if [[ -n $unit_stage && -f $unit_stage ]]; then rm -- "$unit_stage"; fi
@@ -37,7 +37,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-# 1.1至1.3使用同一个服务。已安装的文件不改动，新装时先在同目录备齐。
+# 1.1至1.3.1使用同一个服务。已安装的文件不改动，新装时先在同目录备齐。
 [[ -s $unit_src && ! -L $unit_src && ! -L $unit_dir/$unit ]]
 if [[ -e $unit_dir/$unit ]]; then
     [[ -f $unit_dir/$unit ]]

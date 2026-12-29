@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 : "${ANDROID_JAR:?}" "${ANDROID_BUILD_TOOLS:?}" "${XPOSED_API:?}" "${PIANO_APK_KEY:?}" "${PIANO_APK_CERT:?}"
 tools=$ANDROID_BUILD_TOOLS
 src=src/io/github/qintsg/pianopower
-out=../../private/PianoPower-1.0.apk
+out=../../private/PianoPower-1.0.1.apk
 mkdir -p ../../private
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT

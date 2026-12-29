@@ -23,13 +23,13 @@ fail() {
 theme=EFI/visor/themes/twilight.conf
 stage=EFI/visor/themes/piano.tmp
 stock=$base/stock-theme.conf
-for name in stock ubuntu hyperos legacy; do
+for name in stock ubuntu hyperos legacy v13-ubuntu v13-hyperos; do
     [ -s "$base/$name-theme.conf" ] || fail '缺少本机切换配置。'
 done
 [ -s "$base/profile.sha256" ] || exit 3
 identify() {
     [ -f "$1" ] || return 1
-    for key in stock ubuntu hyperos legacy; do
+    for key in stock ubuntu hyperos legacy v13-ubuntu v13-hyperos; do
         if cmp -s "$base/$key-theme.conf" "$1"; then
             if [ "$key" = stock ]; then echo original; else echo "$key"; fi
             return 0

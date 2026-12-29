@@ -58,13 +58,13 @@ chmod 0600 "$img"
 udisksctl loop-setup --no-user-interaction --no-partition-scan -f "$img" >/dev/null
 lookup_loop
 check_loop
-unzip -q "$base/private/PianoSwitch-Cold-1.3.zip" -d "$work/pkg"
+unzip -q "$base/private/PianoSwitch-Cold-1.3.1.zip" -d "$work/pkg"
 cd "$work/pkg"
 cmp cold-theme.sh "$base/runtime/cold-theme.sh"
 cmp cold-esp.sh "$base/runtime/cold-esp.sh"
 for file in "$base"/android/cold/*; do cmp "$file" "$(basename "$file")"; done
-for name in stock-theme.conf ubuntu-theme.conf hyperos-theme.conf legacy-theme.conf profile.sha256; do
-    cmp "$name" "$base/private/cold-1.3/$name"
+for name in stock-theme.conf ubuntu-theme.conf hyperos-theme.conf legacy-theme.conf v13-{ubuntu,hyperos}-theme.conf profile.sha256; do
+    cmp "$name" "$base/private/cold-1.3.1/$name"
 done
 mount_lab() {
     check_loop
@@ -133,8 +133,14 @@ for restore in android linux_theme; do
 done
 for target in ubuntu hyperos; do
     grep -Fxq 'timeout=2' "$target-theme.conf"
-    if [[ $target == ubuntu ]]; then index=1; else index=0; fi
-    grep -Fxq "default=$index" "$target-theme.conf"
+    if [[ $target == ubuntu ]]; then title=Ubuntu; else title=HyperOS; fi
+    grep -Fxq "default=$title" "$target-theme.conf"
+    grep -Fxq "    name = \"$title\"" "$work/menu"
+    cp "v13-$target-theme.conf" "$theme"
+    [[ $(android status) == "v13-$target" ]]
+    expect_refusal linux_theme "cancel-$target"
+    linux_theme restore
+    cmp "$theme" "$work/original"
     android "choose-$target"
     linux_theme "cancel-$target"
     cmp "$theme" "$work/original"

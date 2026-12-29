@@ -2,7 +2,7 @@
 
 小米平板8 Pro（piano）的Ubuntu与HyperOS切换工具。[PianoCore](../../README.md)在这里维护两种启动流程。
 
-使用[正常重启切换](docs/cold.md)前请保存工作。Ubuntu端可从[GNOME电源菜单](docs/cold.md#gnome电源菜单)或应用列表发起，Android端可在[HyperOS电源菜单](android/power-menu/)左滑并确认，或在SukiSU Nova里执行。`PianoSwitch-Cold-1.3.zip`可以绑定两项菜单或追加了Auth、Hall的四项菜单。先升级Ubuntu，再导入Android模块。从Android切到常规Ubuntu，以及在该次Ubuntu会话中返回HyperOS时，Visor倒计时均设为2秒。四项菜单尚未实测自动往返。
+使用[正常重启切换](docs/cold.md)前请保存工作。Ubuntu端可从[GNOME电源菜单](docs/cold.md#gnome电源菜单)或应用列表发起，Android端可在[HyperOS电源菜单](android/power-menu/)左滑并确认，或在SukiSU Nova里执行。`PianoSwitch-Cold-1.3.1.zip`可以绑定两项菜单或追加了Auth、Hall的四项菜单。先升级Ubuntu，再导入Android模块。从Android切到常规Ubuntu，以及在该次Ubuntu会话中返回HyperOS时，Visor倒计时均设为2秒。四项菜单尚未实测自动往返。
 
 [保留应用的交替休眠](docs/usage.md)仍在研究。[UFS离线接口检查](../../kernel/android/gki.md)已通过。量产固件的跨启动授权、五项存储配置和实机恢复仍待确认。不要刷入实验补丁或在日常设备上触发休眠。
 
