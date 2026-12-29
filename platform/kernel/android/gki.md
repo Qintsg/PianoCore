@@ -19,6 +19,19 @@
 
 启动镜像和系统模块目录都有`zram`与`zsmalloc`。两个目录中的模块版本和导出数量不同，工具分别保留两份。厂商依赖检查只纳入所需的两个系统模块。完整系统模块检查使用独立的提供者清单，两组数量不能相加。扩大检查使用A槽基础分区，未合并OTA快照，不代表升级后的活动分区。B槽的检查仅涉及启动内核和vendor ramdisk。调用关系来自[UFS检查工具](../../boot/switch/tools/audit-ufs-hook.py)，模块调用原厂核心的证据和授权条件见[内核说明](../../boot/switch/docs/kernel.md)。
 
+### 专用授权回调的完整构建
+
+2026-12-29用Clang和LLD 18.1.8编译了[安排恢复顺序的内核代码](../../boot/switch/docs/qtee.md#恢复内核如何等待安全服务)。在通用内核`68323fb3917d`上应用PianoCore提交`90a41a7`中的保护补丁，使用A槽配置并启用`PIANO_SLEEP_GUARD`。实验只包含回调接口，缺少原厂授权驱动。对照组另加下文的三项存储配置。用`c652d32`的工具比较A槽留存内核，用`855f022`的工具核对[小米中国版更新包](../../boot/switch/docs/qtee.md#trustzone的休眠恢复通知)`OS4.0.5.0.XPYCNXM`。
+
+| 离线检查 | 仅启用保护补丁 | 另加三项存储配置 |
+| --- | --- | --- |
+| 完整链接 | `vmlinux`和96个模块 | `vmlinux`和96个模块 |
+| 公开接口和直接布局 | 9314个符号版本一致，31个结构直接布局一致 | 同左 |
+| 使用更新包的系统模块核对厂商依赖 | 556个模块、30267项导入均匹配 | 同左 |
+| 21条原厂存储声明 | 1条相同，20条缺失 | 4条相同，2条仅别名不同，2条展开后不同，13条缺失 |
+
+仅启用保护补丁时，另核对了更新包中早期48个模块的2860项导入。分别换用原厂和实验构建各自的96个系统模块时，5206项和5214项系统模块导入均匹配。两批模块分别通过各自内核的证书验证。对照组只核对了链接、版本和类型，未验证该组的模块签名。两组都没有在平板上加载。
+
 ### 为什么原厂主机只能通过公共接口访问
 
 两个槽位的原厂`ufs_qcom`都向`scsi_host_alloc`请求5400字节私有区。启动内核BTF中内建`struct ufs_hba`为5360字节。分配量相差40字节，仅凭这一差值无法定位哪些字段不同。两槽SCSI模板均为392字节，`Scsi_Host.hostdata`偏移2536字节。模块指令使用的链路状态和加密配置偏移分别为84和4680字节，与启动内核的相应字段一致。这些数值仅描述已检查的构建，代码不会按这些数值访问原厂结构。
@@ -154,9 +167,9 @@ test "$config_status" -eq 0
 
 在单独的6.6.118副本中检查了Rodin的[SCSI多区段回收](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/commit/5cf6828c3fea7877206f71dbf935fa838321feb4)和[F2FS文件优先级](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/commit/b3806b99630998ed0e4408caee1d64407039f421)两项改动。SCSI补丁能直接应用。VIP补丁的Kconfig上下文含有另一机型的统计选项，插入位置改用`F2FS_UNFAIR_RWSEM`前的上下文确认。测试保留原厂配置中的CFI和编译警告检查。两个SCSI选项和VIP选项在`olddefconfig`后均为`y`，两项混合存储选项仍为`undef`。
 
-用Clang和LLD 18.1.8编译并部分链接`sd.o`、F2FS内建对象、`blk-sysfs.o`、`dm-table.o`及`dm.o`，用`pahole -J`生成BTF。用A槽内核与自身比较，21条声明全部一致。改用这组候选对象，4个属性函数的原型相同，2项仅别名不同，2项展开后仍有差异，13项在这组对象中缺失。检查返回1。这个范围不覆盖整个内核。实验没有运行回收命令，也没有把候选代码加入启动内核。
+用Clang和LLD 18.1.8部分链接`sd.o`、F2FS内建对象、`blk-sysfs.o`、`dm-table.o`及`dm.o`，用`pahole -J`生成BTF。再用上述完整构建的`vmlinux`复核。A槽与自身比较时21条声明全部一致。候选对象与完整候选内核的差异清单相同，检查均返回1。改用更新包的启动内核作为参照，完整构建的比较结果不变。实验没有运行回收命令。
 
-- 两份`xiaomi_fastdiscard_info`均为16字节，候选的前两个字段为`int`，原厂为`u32`。候选只在SCSI层添加属性，[通用内核的队列属性](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/block/blk-sysfs.c#504)仍是只读。原厂BTF中有`queue_max_discard_segments_store`，实际访问权限还需核对。
+- 两份`xiaomi_fastdiscard_info`均为16字节，候选的前两个字段为`int`，原厂为`u32`。候选只在SCSI层添加属性，[通用内核的队列属性](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/block/blk-sysfs.c#504)仍是只读。
 - 候选用`f2fs_vip_entry`和槽表记录文件，没有原厂的三种VIP结构。`f2fs_vip_bsearch`返回`u32`，原厂返回`int`。
 - `typedef_only`列出`f2fs_vip_insert`和`f2fs_vip_remove`。差异来自第二个参数，原厂的`nid_t`和候选的`u32`都是32位无符号整数，[通用内核](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/fs/f2fs/f2fs.h#133)也将`nid_t`定义为`u32`。这两项名称差异不能作为ABI不兼容的证据。
 
@@ -172,7 +185,19 @@ test "$config_status" -eq 0
 | `f2fs_update_die_usage` | 共4个参数，第二个为`int` | 共3个参数，第二个为存储区域指针 |
 | `f2fs_disable_hybrid` | 返回`int` | 返回`void` |
 
-[SukiSU诊断包](../../boot/switch/docs/usage.md)在Android开机后查看`/data`是否显示`hybrid`挂载选项，并统计公开属性。内核编译进了这些功能，不代表当前文件系统或设备启用了它们。
+### 原厂存储属性
+
+先用BTF确认`attribute`、`device_attribute`、`queue_sysfs_entry`、`f2fs_base_attr`和`f2fs_attr`的字段布局。再用GDB读取离线内核中属性组的指针数组，核对成员名称、权限位和回调。A槽与更新包中的9条记录一致。表中权限来自静态声明，实机读写还受挂载状态、权限和SELinux策略限制。
+
+| 属性组和成员 | 原厂声明 | 三项配置的完整候选构建 |
+| --- | --- | --- |
+| `queue_attrs`的`max_discard_segments` | `0644`，写回调为`queue_max_discard_segments_store` | `0444`，写回调为空 |
+| `sd_disk_attrs`的`fastunmap_cmd_count`、`multi_unmap_len_max` | 依次为`0644`、`0444` | 相同 |
+| `f2fs_attrs`的`vip_file_enable` | `0644` | 相同 |
+| `f2fs_attrs`的`hybrid_die_info`、`hybrid_gc_threshold`、`hybrid_free_ratio` | 依次为`0444`、`0644`、`0644` | 两项混合存储配置缺失 |
+| `f2fs_feat_attrs`和`f2fs_sb_feat_attrs`各自的`hybrid` | 均为`0444`，读回调分别为`f2fs_feature_show`和`f2fs_sb_feature_show` | 两项混合存储配置缺失 |
+
+同一更新包的`init_boot`中，静态链接的`init`含有`/sys/fs/f2fs/features/hybrid`、`/metadata/hybrid_enable`和`fs_mgr_is_hybrid_supported`这些字符串。单凭字符串无法确认本次启动走过哪个分支。`vendor_boot`的`first_stage_ramdisk/fstab.qcom`为`/data`列出F2FS和MIFS。[SukiSU诊断包](../../boot/switch/docs/usage.md#检查条件)根据Android实际挂载结果分别报告内核特性、卷特性和挂载选项。
 
 ## 实机限制
 
