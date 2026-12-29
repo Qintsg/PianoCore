@@ -4,6 +4,8 @@
 
 ## 2026-12-28至29日的离线检查
 
+下表记录提交`7752f67`中的内核保护版本，完整链接结果只适用于当时的源码和构建输入。
+
 | 检查范围 | 结果 |
 | --- | --- |
 | A、B槽各自的vendor ramdisk | 每槽44个UFS依赖模块和11个QTEE依赖模块，去重后共48个。2860项导入中，218项由其他模块提供 |
@@ -107,6 +109,46 @@ uv run check-stock.py "$STOCK_MODULES" "${ref[@]}" --gki-out "$out" --all \
 ```
 
 A槽基础镜像和实验构建各有96个系统模块，文件名集合相同。两套模块分别通过了各自内核的内置模块证书验证。原厂和实验构建的`libarc4`、`rfkill`互换证书后均未通过验证。实验组合保留原厂UFS厂商模块，系统模块按候选内核的构建批次配套。模块版本检查不覆盖全部命名空间、许可证和类型语义。离线结果不涵盖启动镜像信任、设备上的其他密钥来源和实际加载结果。
+
+## 五项原厂存储配置
+
+用上述同槽位的`stock.config`和`stock.elf`分别检查配置和类型。小米6.6.57还需按[小米源码准备步骤](README.md#复现构建)补齐hwid和MCA目录。配置有缺项时仍检查BTF，任一检查发现差异都会让这组命令以非零状态结束。
+
+```bash
+config_status=0
+bash check-storage.sh "$ACK" "$work/stock.config" || config_status=$?
+if ((config_status > 1)); then exit "$config_status"; fi
+uv run check-layout.py --storage "$work/stock.elf"
+uv run check-layout.py --storage "$work/stock.elf" --candidate "$out/vmlinux"
+test "$config_status" -eq 0
+```
+
+[配置检查](check-storage.sh)用临时目录运行内核自己的`olddefconfig`。五项均保留为`y`时返回0，有缺项时返回1，输入不符或构建失败时返回2。`undef`表示生成的配置中没有该项。`n`表示选项存在且关闭。两个检查相互独立，启用同名选项仍需核对编译结果。
+
+[存储声明检查](check-layout.py)通过bpftool读取BTF，核对六个结构和十五个函数。它比较结构大小、直接成员的名称、声明类型、位偏移和位域长度，以及函数的返回类型和参数。指针、限定符和数组按嵌套顺序记录，前向声明保留结构或联合的类别。遇到具名类型就停止展开。候选缺少声明或直接声明不同会列入`changed`并返回1。值为`null`表示缺失，其他值显示候选声明。编译优化会影响BTF保留哪些函数。相同的声明无法证明行为相同。
+
+| 原厂选项 | 本机启动内核中可核对的内容 |
+| --- | --- |
+| `BLOCK_HYBRID_UFS` | `device_hybrid_capable`接收映射目标、底层设备和区段参数，需要核对混合存储能力能否经过映射层传递 |
+| `F2FS_FS_HYBRID_UFS` | `f2fs_hybrid_info`为192字节，含两个72字节的`f2fs_die_info`，另有分配范围和回收统计接口 |
+| `F2FS_VIP_FILE` | `f2fs_vip_manager`为48字节，分别引用8字节的有序项和4字节的无序项。查找、插入、移除函数均返回`int` |
+| `SCSI_DISCARD`和`SCSI_FASTDISCARD` | `xiaomi_fastdiscard_info`为16字节，前两个字段是`u32`。另有`fastunmap_cmd_count`、`multi_unmap_len_max`和队列`max_discard_segments`的相关函数 |
+
+这些对应关系来自原厂配置和公开声明。BTF没有记录每个函数使用的Kconfig条件。尤其是两项SCSI选项，目前不能逐一确定它们控制哪些代码。
+
+### 候选实现与原厂的差异
+
+在单独的6.6.118副本中检查了Rodin的[SCSI多区段回收](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/commit/5cf6828c3fea7877206f71dbf935fa838321feb4)和[F2FS文件优先级](https://github.com/omajili-manbu/Xiaomi_Rodin_Kernel_Enhance/commit/b3806b99630998ed0e4408caee1d64407039f421)两项改动。SCSI补丁能直接应用。VIP补丁的Kconfig上下文含有另一机型的统计选项，插入位置改用`F2FS_UNFAIR_RWSEM`前的上下文确认。测试保留原厂配置中的CFI和编译警告检查。两个SCSI选项和VIP选项在`olddefconfig`后均为`y`，两项混合存储选项仍为`undef`。
+
+用Clang和LLD 18.1.8编译并部分链接`sd.o`、F2FS内建对象、`blk-sysfs.o`、`dm-table.o`及`dm.o`，用`pahole -J`生成BTF。原厂21条声明中，四个属性函数的原型相同，另有四条声明不同，十三条在本次对象集合中未找到。这个范围不覆盖整个内核。实验没有运行回收命令，也没有把候选代码加入启动内核。
+
+- 两份`xiaomi_fastdiscard_info`均为16字节，候选的前两个字段为`int`，原厂为`u32`。候选只在SCSI层添加属性，[通用内核的队列属性](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/block/blk-sysfs.c#504)仍是只读。原厂BTF中有`queue_max_discard_segments_store`，实际访问权限还需核对。
+- 候选用`f2fs_vip_entry`和槽表记录文件，没有原厂的三种VIP结构。`f2fs_vip_bsearch`返回`u32`，原厂返回`int`。
+- `f2fs_vip_insert`和`f2fs_vip_remove`仅第二个参数的别名不同。另行展开两份BTF，原厂的`nid_t`和候选的`u32`都是32位无符号整数，[通用内核](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/fs/f2fs/f2fs.h#133)也将`nid_t`定义为`u32`。这两项名称差异不能作为ABI不兼容的证据。
+
+[第三方混合存储代码](https://github.com/ilertnost/android_kernel_xiaomi_sm8750/commit/56daf21c0654474ba01a67653553fc361ec73ce2)只提供文件系统一侧的选项。作者说明存储区域内部布局和分配比例来自自行设计。即使结构总长相同，也不能据此确定本机如何选择存储区域。还需取得与piano匹配的块层能力传递和文件系统分配规则。
+
+[SukiSU诊断包](../../boot/switch/docs/usage.md)在Android开机后查看`/data`是否显示`hybrid`挂载选项，并统计公开属性。内核编译进了这些功能，不代表当前文件系统或设备启用了它们。
 
 ## 实机限制
 
