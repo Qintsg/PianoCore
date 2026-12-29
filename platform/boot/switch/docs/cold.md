@@ -50,6 +50,10 @@ Android安装包为`private/PianoSwitch-Cold-1.3.zip`，Ubuntu配套配置保存
 - **Ubuntu到HyperOS**。从电源菜单或应用列表打开“切换到HyperOS”，确认保存工作并完成系统授权。程序核对当前菜单及启动请求，按本次启动来源选择HyperOS，读回后请求systemd正常重启。发现已装入的kexec内核、待切换的根目录、虚拟机或待处理的关机任务时停止。重启命令要求经过固件，保留[系统关机阻止检查](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html#reboot)。若请求失败，会尝试撤销本次选择。
 - **HyperOS到Ubuntu**。用有Root权限的文件管理器把`PianoSwitch-Cold-1.3.zip`复制到下载目录，从SukiSU Nova的模块页选择本地ZIP导入。导入只做预检。若管理器声明支持热安装，模块会按[SukiSU Nova的安装脚本](https://github.com/SukiSU-Nova/SukiSU-Nova/blob/c60f21b9e00e35e898f8d21e0612465b76b9beec/userspace/ksud/src/installer.sh)申请立即启用。以管理器的生效提示为准。点击“PianoSwitch · 重启到Ubuntu”的“执行”会立即请求重启。
 
+### HyperOS电源菜单
+
+配套的[PianoCore电源菜单扩展](../android/power-menu/)使用LSPosed。按常规方式安装`PianoPower-1.0.apk`，只为系统界面`com.android.systemui`启用。待Cold模块生效、系统界面重新加载后，解锁平板，长按电源键，从中央滑块向左滑至提示变蓝并松手。确认窗口默认可以取消。只有确认才会申请本应用的Root权限并调用Cold。向右滑仅显示保留应用暂不可用，上下滑仍由原菜单处理。
+
 ## 选择与恢复
 
 | 操作 | 启动选择 | Visor等待 |
@@ -71,7 +75,7 @@ Ubuntu由systemd服务还原，Android由模块的`service.sh`还原。在菜单
 
 普通的本地文件传输即可。已在rescue留有1.0原包的同一台设备还可使用[导出工具](../scripts/export-cold.sh)。它依赖attr、e2fsprogs和util-linux。`sudo bash scripts/export-cold.sh --test "$RESCUE_IMAGE"`只使用本机rescue副本，在临时目录演练并读回。`--rescue`会写入实际rescue卷，要求设备型号、分区标签、大小、文件系统、挂载状态和1.0原包的Android安全标签均匹配。已有目标文件时停止，不会覆盖。
 
-如果已通过上述导出工具传输，在Android中授予MT管理器Root权限后，在一个窗格打开`/mnt/rescue`，另一个窗格打开`/storage/emulated/0/Download`。长按`PianoSwitch-Cold-1.3.zip`选择复制。SukiSU Nova的模块页选择从本地安装，然后选下载目录里的ZIP。导入与“执行”分开，点击“执行”前先保存工作。
+如果已通过上述导出工具传输，在Android中授予MT管理器Root权限后，在一个窗格打开`/mnt/rescue`，另一个窗格打开`/storage/emulated/0/Download`。长按`PianoSwitch-Cold-1.3.zip`选择复制。若同目录还有`PianoPower-1.0.apk`，也将它复制到下载目录，交给Android安装器打开。`export-cold.sh`只导出ZIP。SukiSU Nova的模块页选择从本地安装，然后选下载目录里的ZIP。导入与“执行”分开，点击“执行”前先保存工作。
 
 ## 实机检查
 

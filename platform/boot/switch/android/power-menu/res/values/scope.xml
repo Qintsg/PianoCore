@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-License-Identifier: MIT
+  项目 PianoCore
+  文件 scope.xml
+  作者 Codex
+  日期 2026-12-29
+  电源插件随系统界面进程加载。
+-->
+<resources>
+    <string-array name="scope">
+        <item>com.android.systemui</item>
+    </string-array>
+</resources>

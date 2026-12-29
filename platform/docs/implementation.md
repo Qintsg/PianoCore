@@ -52,6 +52,8 @@ Visor 1.5.7在本次启动报告中依次列出HyperOS、Ubuntu、Ubuntu Auth和
 
 GNOME Shell 50.1的独立Wayland会话中，电源菜单能打开Cold确认框，取消后没有发起授权。用户级桌面文件隐藏独立图标，保留原有菜单ID。
 
+[HyperOS电源菜单](../boot/switch/android/power-menu/)按系统界面加载小米插件的路径接入。已核对HyperOS 4.0.6.0.XPYCNXM的原厂滑块和触摸处理，四组尺寸的方向判定测试及APK签名验证通过。Android的实际加载、触摸和授权流程尚未实测。
+
 ## 2026-12-28至29日 · 交替休眠
 
 ### 独立存储和早期映射

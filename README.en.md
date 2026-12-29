@@ -11,7 +11,7 @@ PianoCore is a fork of [yzddmr6's Ubuntu port](https://github.com/yzddmr6/xiaomi
 | Goal | Resources |
 | --- | --- |
 | Install Ubuntu 26.04 LTS | [Upstream guide](docs/UBUNTU.en.md) · [Installation](docs/INSTALL.en.md) · [Recovery](docs/FLASHING.en.md) |
-| Switch systems with the existing Visor menu | [PianoSwitch](platform/boot/switch/docs/cold.md) · [Boot flow](platform/boot/) |
+| Switch systems with the existing Visor menu | [Ubuntu power menu](platform/boot/switch/docs/cold.md#gnome电源菜单) · [HyperOS power menu](platform/boot/switch/android/power-menu/) · [Boot flow](platform/boot/) |
 | Build a kernel or bring up hardware | [Kernel sources and builds](platform/kernel/) · [Android kernel](platform/kernel/android/) · [Input](platform/devices/input/) · [Fingerprint](platform/devices/fingerprint/) |
 | Work on Gunyah | [EFI handoff](platform/virtualization/gunyah/) · [Guest firmware](platform/virtualization/edk2/) · [GunyahVM](docs/VIRTUALIZATION.md) |
 | Check previous experiments | [Device and offline results](platform/docs/implementation.md) · [Hibernation](platform/boot/switch/docs/kernel.md) · [Storage](platform/storage/) |
@@ -21,6 +21,8 @@ PianoCore is a fork of [yzddmr6's Ubuntu port](https://github.com/yzddmr6/xiaomi
 The initial Ubuntu installation wipes Android data. Read the [upstream precautions](docs/UBUNTU.en.md#️-read-before-installing), prepare independent backups that you can restore and identify the current boot layout. Get system images from [upstream releases](https://github.com/yzddmr6/xiaomipad-8pro-mainline/releases).
 
 **If Visor already lists HyperOS and Ubuntu**, check the [supported layout](platform/boot/switch/docs/cold.md) before switching. The upstream switcher writes boot images. PianoSwitch uses the existing menu for a normal reboot. Save your work first, as this closes all applications. Install Cold 1.3 on Ubuntu before importing the matching Android module. Visor allows two seconds to change the selection when switching from Android to the standard Ubuntu entry and back in that Ubuntu session. An automatic round trip on hardware remains unverified.
+
+The optional HyperOS power menu extension requires LSPosed. Install `PianoPower-1.0.apk` normally and enable it only for System UI (`com.android.systemui`). Once System UI has reloaded, unlock the tablet, hold the power key, swipe left from the slider and confirm. Only the confirmation app needs root access for this action. Right swipe indicates that session preservation is unavailable. The plugin has been checked offline against HyperOS 4.0.6.0.XPYCNXM. On-device interaction remains unverified.
 
 <a id="support-matrix"></a>
 

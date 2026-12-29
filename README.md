@@ -11,7 +11,7 @@ PianoCore基于[yzddmr6的Ubuntu移植项目](https://github.com/yzddmr6/xiaomip
 | 要做的事 | 入口 |
 | --- | --- |
 | 在平板上安装Ubuntu 26.04 LTS | [上游发行版说明](docs/UBUNTU.md) · [安装](docs/INSTALL.md) · [恢复](docs/FLASHING.md) |
-| 通过现有Visor菜单切换系统 | [使用PianoSwitch](platform/boot/switch/docs/cold.md) · [启动流程](platform/boot/) |
+| 通过现有Visor菜单切换系统 | [Ubuntu电源菜单](platform/boot/switch/docs/cold.md#gnome电源菜单) · [HyperOS电源菜单](platform/boot/switch/android/power-menu/) · [启动流程](platform/boot/) |
 | 构建内核或适配硬件 | [内核版本与构建](platform/kernel/) · [Android内核](platform/kernel/android/) · [输入设备](platform/devices/input/) · [指纹](platform/devices/fingerprint/) |
 | 研究Gunyah虚拟化 | [EFI资源交接](platform/virtualization/gunyah/) · [来宾固件](platform/virtualization/edk2/) · [GunyahVM](docs/VIRTUALIZATION.zh-CN.md) |
 | 复查实验和历史记录 | [实机与离线测试记录](platform/docs/implementation.md) · [交替休眠](platform/boot/switch/docs/kernel.md) · [存储演练](platform/storage/) |
