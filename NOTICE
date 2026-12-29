@@ -1,8 +1,6 @@
 Third-party attribution
 
 This file records component sources, imported files, licences and local changes.
-Files carrying a different SPDX identifier and third-party code retain their
-original licenses. See the entries below and LICENSES/ for imported components.
 Per-file notices and the texts in LICENSES/ remain authoritative for licensing.
 Hardware results belong in docs/STATUS.md. Stock-file distribution policy is in
 firmware/README.md; project licences do not grant rights in stock payloads.
@@ -523,6 +521,8 @@ policy as in firmware/README.md.
 
 PianoCore platform additions
 ----------------------------
+Copyright (c) 2026 Qintsg
+
 The platform/ directory is maintained by Qintsg. Original integration code
 uses the MIT licence in LICENSE, subject to the exceptions below. These
 additions are separate from the distribution packages and release images.
