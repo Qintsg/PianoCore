@@ -15,6 +15,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from elftools.elf.elffile import ELFFile
+from elftools.elf.enums import ENUM_RELOC_TYPE_AARCH64 as RELOC
+from elftools.elf.relocation import RelocationSection
 from kernel_elf import kernel_elf, linker_data
 
 TYPES = (
@@ -128,16 +131,17 @@ def storage_declarations(path: Path) -> tuple[dict[str, dict], dict[str, dict]]:
     return storage_shapes(types, expand=False), storage_shapes(types, expand=True)
 
 
-def layouts(path: Path) -> dict[str, Layout]:
+def layouts(path: Path, names: tuple[str, ...] = TYPES) -> dict[str, Layout]:
     """记录直接成员的名字、位偏移和位域长度，忽略仅在单次编译中有效的类型编号。
 
     :param path: 未剥离BTF的内核ELF。
+    :param names: 本次核对的结构名。
     :return: 唯一且完整的结构布局。
     """
     found = {}
     for item in read_btf(path):
         name = item["name"]
-        if item["kind"] != "STRUCT" or name not in TYPES:
+        if item["kind"] != "STRUCT" or name not in names:
             continue
         members = tuple((m["name"], m["bits_offset"], m.get("bitfield_size", 0))
                         for m in item["members"])
@@ -145,7 +149,7 @@ def layouts(path: Path) -> dict[str, Layout]:
         if name in found and found[name] != layout:
             raise ValueError(f"一个内核含多份不同的结构定义 {name}")
         found[name] = layout
-    if missing := set(TYPES) - found.keys():
+    if missing := set(names) - found.keys():
         raise ValueError(f"缺少结构定义 {sorted(missing)}")
     return found
 
@@ -161,6 +165,86 @@ def offset(fields: Layout, name: str) -> int:
     if bits % 8:
         raise ValueError(f"成员不在字节边界 {name}")
     return bits // 8
+
+
+def static_target(elf: ELFFile, name: str, size: int, pos: int, kind: str) -> str | None:
+    """按ARM64模块的绝对地址重定位查找静态指针目标。
+
+    :param elf: 未加载的ARM64模块。
+    :param name: 源码中的表名，允许LLVM为局部对象添加后缀。
+    :param size: 由配套启动内核BTF取得的表长。
+    :param pos: 指针在表中的字节偏移。
+    :param kind: 目标应为函数或数据对象。
+    :return: 唯一目标名称。仅初始值为零且没有对应重定位时返回空值。
+    """
+    symbols = elf.get_section_by_name(".symtab")
+    if elf["e_type"] != "ET_REL" or symbols is None:
+        raise ValueError("需要含符号表的原厂模块")
+    obj, = (s for s in symbols.iter_symbols() if s.name == name or s.name.startswith(name + ".llvm."))
+    idx = obj["st_shndx"]
+    if not isinstance(idx, int) or obj["st_info"]["type"] != "STT_OBJECT" or obj["st_size"] != size:
+        raise ValueError(f"模块对象与启动内核布局不符 {name}")
+    data = elf.get_section(idx)
+    start = obj["st_value"]
+    at = start + pos
+    if (data["sh_type"] != "SHT_PROGBITS" or not 0 <= start <= data["sh_size"] - size
+            or not 0 <= pos <= size - 8 or at % 8 or any(data.data()[at:at + 8])):
+        raise ValueError(f"无法确认静态指针 {name}")
+    refs = [(sec, r) for sec in elf.iter_sections()
+            if isinstance(sec, RelocationSection) and sec["sh_info"] == idx
+            for r in sec.iter_relocations() if abs(r["r_offset"] - at) < 8]
+    if not refs:
+        return None
+    (section, ref), = refs
+    if (not section.is_RELA() or ref["r_offset"] != at
+            or ref["r_info_type"] != RELOC["R_AARCH64_ABS64"]):
+        raise ValueError(f"不支持的指针重定位 {name}")
+    base = elf.get_section(section["sh_link"]).get_symbol(ref["r_info_sym"])
+    target = base["st_value"] + ref["r_addend"]
+    if (not isinstance(base["st_shndx"], int)
+            or not 0 <= target < elf.get_section(base["st_shndx"])["sh_size"]):
+        raise ValueError(f"无法在模块内定位 {name}的目标")
+    match, = (s for s in symbols.iter_symbols() if s["st_shndx"] == base["st_shndx"]
+              and s["st_value"] == target and s["st_info"]["type"] == kind and s.name)
+    return match.name
+
+
+def power_tables(stock: Path, modules: Path) -> dict:
+    """以原厂UFS平台设备为参照，检查安全通信和存储驱动的静态恢复入口。
+
+    :param stock: 与模块同批的启动内核ELF。
+    :param modules: vendor ramdisk解包后的模块目录。
+    :return: 平台驱动指向的电源管理表和表内的恢复函数。
+    """
+    types = layouts(stock, ("platform_driver", "device_driver", "dev_pm_ops"))
+    driver = types["platform_driver"]
+    ops = types["dev_pm_ops"]
+    pm = offset(driver, "driver") + offset(types["device_driver"], "pm")
+    result = {}
+    for module, name, probe in (
+        ("ufs_qcom", "ufs_qcom_pltform", "ufs_qcom_probe"),
+        ("qcom-scm", "qcom_scm_driver", "qcom_scm_probe"),
+        ("qcom-scm", "qtee_shmbridge_driver", "qtee_shmbridge_probe"),
+        ("qcom_ice", "qcom_ice_driver", "qcom_ice_probe"),
+        ("smcinvoke_dlkm", "smcinvoke_plat_driver", "smcinvoke_probe"),
+        ("mem_object", "mem_object_plat_driver", "mem_object_probe"),
+    ):
+        path = modules / (module + ".ko")
+        if not path.is_file() or path.is_symlink():
+            raise ValueError(f"缺少原厂模块 {module}")
+        with path.open("rb") as stream:
+            elf = kernel_elf(stream)
+            # 先核对同一张表中的已知探测函数，避免把缺少重定位的模块误判为空表。
+            if static_target(elf, name, driver[0], offset(driver, "probe"), "STT_FUNC") != probe:
+                raise ValueError(f"探测入口与原厂驱动不符 {name}")
+            table = static_target(elf, name, driver[0], pm, "STT_OBJECT")
+            restore = None
+            if table is not None:
+                restore = static_target(elf, table, ops[0], offset(ops, "restore"), "STT_FUNC")
+            if module == "ufs_qcom" and (table != "ufs_qcom_pm_ops" or not restore):
+                raise ValueError("缺少原厂UFS恢复入口")
+            result[name] = {"pm": table, "restore": restore}
+    return result
 
 
 def check_module(stock: dict[str, Layout], module: Path) -> dict:
@@ -197,9 +281,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="离线核对ARM64内核布局，不加载模块")
     parser.add_argument("stock", type=Path, help="同一槽位由启动内核还原的ELF")
     parser.add_argument("module", type=Path, nargs="?", help="同一槽位的ufs_qcom.ko")
-    parser.add_argument("--storage", action="store_true", help="单独核对原厂存储声明，无需UFS模块")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--storage", action="store_true", help="单独核对原厂存储声明，无需UFS模块")
+    mode.add_argument("--power", type=Path, metavar="MODULES", help="检查目录中六个原厂平台驱动的静态电源表")
     parser.add_argument("--candidate", type=Path, help="带BTF的候选vmlinux")
     args = parser.parse_args()
+    if args.power:
+        if args.module or args.candidate:
+            parser.error("电源表检查只接受同批的启动内核和原厂模块目录")
+        print(json.dumps(power_tables(args.stock, args.power), indent=2))
+        return
     if args.storage:
         if args.module:
             parser.error("存储声明检查只读取内核ELF，不接受模块参数")

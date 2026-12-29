@@ -56,14 +56,23 @@ curl -fsSL 'https://android.googlesource.com/kernel/build/+/6f897fc44f44c099b441
 
 [接口工具](check-stock.py)通过kmod读取模块依赖、导入和导出版本，用pyelftools检查ARM64模块的强未定义符号，用AOSP的[STG定义](https://android.googlesource.com/platform/external/stg/+/500213372bd4bf228d591cedf769f270b9cc9d73/stg.proto)和Protobuf读取公开接口。默认只递归检查UFS与QTEE的硬依赖。`storage_module_providers`列出[三条通信和存储依赖](../../boot/switch/docs/qtee.md#注册授权驱动与加载通信模块的先后顺序)。追加模块目录也不能补齐首次挂载前应在ramdisk内的硬依赖。
 
+`scm_hibernate_exit`单独报告[TrustZone的休眠恢复通知](../../boot/switch/docs/qtee.md#trustzone的休眠恢复通知)。`module_provider`和`imported_by`分别给出当前检查范围内导出和导入`qcom_scm_hibernate_exit`的模块。`in_reference`只表示该符号是否出现在本次选用的STG公开接口或候选内核的内建导出中。单独核对系统模块时，结果在`system_image`内。没有此接口的模块仍按原有规则检查全部导入和依赖。
+
 ```bash
 ref=(--schema "$out/stg.proto" --abi "$ACK/android/abi_gki_aarch64.stg")
 uv run check-stock.py "$STOCK_MODULES" "${ref[@]}"
 extra=(--all --vendor-dlkm "$VENDOR_DLKM" --system-dlkm "$SYSTEM_DLKM")
 uv run check-stock.py "$STOCK_MODULES" "${ref[@]}" "${extra[@]}"
 uvx vmlinux-to-elf@1.4.0 "$BOOT_KERNEL" "$work/stock.elf"
+uv run check-layout.py "$work/stock.elf" --power "$STOCK_MODULES"
 uv run check-layout.py "$work/stock.elf" "$STOCK_MODULES/ufs_qcom.ko"
 ```
+
+### 核对恢复回调
+
+`--power`从同批启动内核的BTF取得`platform_driver.driver`、`device_driver.pm`和`dev_pm_ops.restore`的位置。工具用pyelftools读取模块中静态对象的长度和ARM64重定位，按探测函数识别每张驱动表，再从表内的指针追到恢复函数。缺少模块、对象大小不同、探测函数不符或无法识别指针目标时停止。UFS平台驱动须引用`ufs_qcom_pm_ops`，并且该表有恢复入口。
+
+结果中的`pm`是驱动静态引用的电源管理表名，`restore`是表内的恢复函数名。`pm`为空表示该字段初始值为零且没有对应的重定位。厂商模块的编译版本可能与同包启动内核不同，检查结果只说明在这组布局下能确认的静态引用。驱动运行时赋值、电源域、通知回调和其他设备代为恢复的情况需要单独核实。
 
 ## 构建和复核
 

@@ -158,6 +158,19 @@ ufshcd_hba_enable在探测、初始化和控制器复位时均可能执行。钩
 
 用户进程仍被冻结。授权和槽位重编程都必须能在规定时间内完成，不能依赖用户空间监听器或暂时不可用的UFS。尚未确认量产驱动支持这条授权路径，恢复入口保持关闭。
 
+### TrustZone的休眠恢复通知
+
+高通在[Linux 5.10.205的Android存储驱动](https://github.com/LineageOS/android_kernel_nothing_sm8475/commit/55c789e0ee23b591d69e06ff7fea87b02bd7b260)中给`qti_crypto`平台设备登记了`restore`回调。它通过`qcom_scm_hibernate_exit()`通知TrustZone，调用没有传入卷或镜像标识。公开实现没有说明可信端如何认证待恢复镜像、重新授权存储密钥或防止重复恢复。
+
+这个接口的[命令号曾因固件兼容问题调整](https://github.com/LineageOS/android_kernel_nothing_sm8475/commit/a574fc212ea3043401a3dfaba33a76cf5c477dde)。旧编号在[本机Ubuntu内核](https://github.com/yzddmr6/linux-sm8750/blob/e87020348141086978e542fcd9661fbf4359e82a/drivers/firmware/qcom/qcom_scm.h#L133-L139)中对应生成存储密钥。[小米公开的piano源码](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/firmware/qcom_scm.h#L169-L176)没有声明这条恢复通知。不能根据其他平台的命令号调用本机可信固件。
+
+2026-12-29从小米中国版更新包`piano-ota_full-OS4.0.5.0.XPYCNXM-user-17.0-86f6af9e1b.zip`提取同批`boot`、`vendor_boot`、`vendor_dlkm`和`system_dlkm`做[离线检查](../../../kernel/android/gki.md#检查原厂模块)。启动内核为`6.6.118-android15-8-gf72a02f47f4b-abogki551678766-4k`，配置与开发机留存的A槽配置相同。以下结论限于这份更新包。
+
+- 早期UFS和QTEE的48个模块共2860项导入。加入厂商模块和它们依赖的两个系统模块后，去重得到556个模块、30267项导入。两次都未见`qcom_scm_hibernate_exit`的导入和导出。启动内核的符号表中也没找到该名称。
+- [平台驱动检查](../../../kernel/android/gki.md#核对恢复回调)在UFS的`ufs_qcom_pltform`中定位到`ufs_qcom_pm_ops`，恢复函数是`ufs_qcom_system_restore`。SCM、共享内存桥、ICE、SMCInvoke和内存对象这五个驱动的`driver.pm`字段均为空。UFS仍可从自己的恢复流程调用`qcom_ice_resume`。
+
+启动时的探测结果无法说明共享内存桥在休眠恢复时会重新登记。允许原厂UFS访问用户数据前，还需确认本次启动的共享内存登记、可信端的单次授权和所有存储密钥的有效性。
+
 ### 原厂安全休眠组件与失败处理
 
 [高通公开的安全休眠驱动](https://android.googlesource.com/kernel/msm/+/refs/heads/android-msm-p11-5.15-tm-wear-kr3-dr-p11/drivers/soc/qcom/qcom_secure_hibernation.c)在准备休眠时调用secs2d，配合页面加密及镜像保存钩子。这份代码来自其他设备的5.15分支，不能据此认定本机支持该机制。保护休眠镜像和为/data重新授权是两件事。

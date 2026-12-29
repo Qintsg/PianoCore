@@ -30,6 +30,7 @@ ROOTS = {
 CORE = ("ufshcd_alloc_host", "ufshcd_hba_enable", "ufshcd_crypto_enable")
 HOOK = "__tracepoint_android_rvh_ufs_reprogram_all_keys"
 QTI = "ufshcd_qti_hba_init_crypto_capabilities"
+HIBERNATE_EXIT = "qcom_scm_hibernate_exit"
 
 
 @dataclass(frozen=True)
@@ -361,6 +362,12 @@ def check_interfaces(modules: dict[str, Module], reference: dict[str, int], scop
         "checked_modules": len(scope),
         "checked_imports": checked,
         "module_imports": from_modules,
+        # 公开的TrustZone恢复通知是可选接口，出现同名符号不能证明存储授权成功。
+        "scm_hibernate_exit": {
+            "module_provider": providers.get(HIBERNATE_EXIT),
+            "imported_by": sorted(n for n in scope if HIBERNATE_EXIT in modules[n].imports),
+            "in_reference": HIBERNATE_EXIT in reference,
+        },
         "errors": sorted(errors),
     }
 
