@@ -7,7 +7,7 @@ CFLAGS := -O2 -Wall -Wextra -Werror
 BIN := private
 TOOLS := resolve unlock probe-test test-fscrypt reserve-android loop-map route-check hold-share pin-query storage-report
 
-.PHONY: native check modules visor cold
+.PHONY: native check modules report visor cold
 native: $(addprefix $(BIN)/,$(TOOLS))
 
 $(BIN):
@@ -56,6 +56,9 @@ visor:
 
 modules:
 	bash scripts/package.sh
+
+report:
+	bash scripts/package.sh --report-only
 
 cold:
 	@bash scripts/package-cold.sh "$(ESP_IMAGE)" "$(ROOT_PARTUUID)"

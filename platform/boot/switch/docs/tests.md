@@ -45,7 +45,9 @@ sudo bash tests/test-ubuntu-early.sh
 
 ## 存储特征与UFS电源目标
 
-`make check`编译并运行`storage-report`。它用glibc读取本进程的挂载表，只输出`/data`的F2FS记录是否显示`hybrid`，对其他文件系统和缺少唯一记录的情况报告无法判断。核对报告包时，在空目录中解出`storage-report`和`ufs-report.sh`，分别用普通账号执行。两者不访问块设备内容，也不触发文件固定操作。Android端需另行确认实际挂载结果。
+`make check`编译并运行`storage-report`。它用glibc读取本进程的挂载表，通过设备号定位[内核登记的块设备](https://docs.kernel.org/filesystems/sysfs.html)。[超级块名称](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/fs/super.c#1541)决定[卷属性目录](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/fs/f2fs/sysfs.c#1875)。[内核特性](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/fs/f2fs/sysfs.c#966)与[卷特性](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/fs/f2fs/sysfs.c#1010)分别读取，遇到未知值时保留无法确认的结果。
+
+在空目录中分别解开`make report`和`make modules`生成的同名报告包，比较文件名和内容。以普通用户运行包内的`storage-report`和`ufs-report.sh`。这两个检查程序不读写块设备内容，也不触发文件固定操作。2026-12-29在Ubuntu 26.04的`7.4.0-rc2-piano113`上，两种构建的报告包解压后内容相同。当前系统没有可见的F2FS特性节点和唯一的`/data`记录，两项都报告无法确认。Android的实际卷特性和挂载结果还需在对应系统核对。
 
 `busybox sh android/module/ufs-report.sh`读取[系统休眠与运行时电源目标](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/ufs/core/ufs-sysfs.c)。本机Ubuntu用sh与BusyBox分别读到系统目标为`SLEEP`和`HIBERN8`。从实际构建的报告ZIP中取出脚本再运行，strace只观察到读取属性和写入标准输出。从报告包取出的设备号检查在Ubuntu的实际`/sys/power/resume`为`0:0`时，用sh和BusyBox都会拒绝继续。Android系统自己的配置还需单独确认。
 

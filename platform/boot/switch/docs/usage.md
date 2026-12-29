@@ -15,9 +15,17 @@ bash tests/test-esp.sh /path/to/esp.img
 
 ## 检查条件
 
-本机采集使用独立包`private/PianoSwitch-Report-1.2.zip`。仅限rescue位于sda32且挂载到/mnt/rescue的piano平板。Android启动完成后在SukiSU Nova中从本地导入一次，报告写入`/mnt/rescue/Piano-Switch-Report.*`。无需执行按钮或立即重启。检查码2表示休眠条件未满足，采集完整性以报告末行“采集结束”为准。启动计时属性可能缺失，开机后可见的服务不能证明早期解锁成功。
+在ARM64 Ubuntu上用make、GCC、静态C库和zip运行`make report`，即可生成`private/PianoSwitch-Report-1.3.zip`。仅限rescue位于sda32且挂载到/mnt/rescue的piano平板。Android启动完成后在SukiSU Nova中从本地导入一次，报告写入`/mnt/rescue/Piano-Switch-Report.*`。无需执行按钮或立即重启。检查码2表示休眠条件未满足，采集完整性以报告末行“采集结束”为准。启动计时属性可能缺失，开机后可见的服务不能证明早期解锁成功。
 
-报告中的[挂载检查](../android/native/storage-report.c)只看模块所在命名空间的`/data`。恰有一条完整的F2FS记录时才报告是否显示`hybrid`选项。缺少选项、内核不回显参数和设备不支持混合存储需要分别核实。报告另列出F2FS和SCSI属性的可见数量。节点可能属于其他卷，数量为零也可能受访问策略影响。不要根据这些计数调整存储参数。
+[挂载检查](../android/native/storage-report.c)分开报告三项信息。
+
+| 报告项 | 读取位置 | 如何判断 |
+| --- | --- | --- |
+| F2FS内核特性 | `/sys/fs/f2fs/features/hybrid` | `supported`说明内核声明支持该特性 |
+| `/data`的F2FS卷特性 | 以挂载目录的设备号定位对应的`/sys/fs/f2fs/<设备>/feature_list/hybrid` | `supported`和`unsupported`是该卷的特性报告值 |
+| `/data`的F2FS挂载选项 | 模块所在命名空间的`/proc/self/mounts` | 只说明是否显示`hybrid`选项 |
+
+只有一条完整的`/data`挂载记录且类型为F2FS时才检查卷和挂载选项。MIFS单独提示。节点缺失或访问受限时无法确认，其他卷的属性计数也不能代替本卷结果。这三项都无法证明本次写入实际使用了哪个存储区域。不要据此调整存储参数。
 
 [UFS只读检查](../android/module/ufs-report.sh)分别统计SCM、QTEE共享内存桥、`smcinvoke`、`mem-object`和ICE的可见平台设备绑定数。能确认唯一的UFS电源配置时，再统计UFS直接依赖中显示`active`的数量，记录平台驱动归属、系统休眠和运行时休眠的电源目标。驱动名不同或权限受限时可能查不到绑定。计数不包含间接依赖，无法证明存在休眠授权设备或安全通道已恢复。`spm_target_link_state=HIBERN8`表示配置允许直接唤醒。即便显示`OFF`，也要在设备冻结后确认实际链路。报告不会改电源参数或请求可信授权。
 
