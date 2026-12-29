@@ -560,9 +560,10 @@ navigation and links to the downstream installation and switching notes.
   MiCode/Xiaomi_Kernel_OpenSource 45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71.
   The host libbpf patch retains the upstream LGPL-2.1 OR BSD-2-Clause
   licensing. The two GPL-2.0-only patches in platform/boot/switch/kernel
-  target MiCode and Android Common Kernel 6.6. Patch context comes from
+  target MiCode and Android Common Kernel 6.6. The power management
+  patch uses context from
   https://android.googlesource.com/kernel/common/+/5650aac9411fe9b3462b10d9f038054e94f86cbe
-  The second build target is Android Common Kernel at
+  The UFS patch uses the second build target, Android Common Kernel at
   https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5
   The offline tools are MIT. External inputs are pinned in
   platform/kernel/android/gki.md. No proprietary modules, trusted

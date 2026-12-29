@@ -6,10 +6,11 @@
 # 绑定内建UFS主机，要求恢复内核重新取得本次启动的授权。
 --- a/include/linux/piano_sleep.h
 +++ b/include/linux/piano_sleep.h
-@@ -13,6 +13,14 @@
+@@ -13,6 +13,15 @@
  #include <linux/types.h>
  
  struct mapped_device;
++struct device;
 +struct ufs_hba;
 +struct Scsi_Host;
 +
@@ -21,7 +22,7 @@
  
  /* 必须由可信端明确区分空卷与待恢复镜像。未赋值时拒绝两种操作。 */
  enum piano_image_state {
-@@ -22,6 +30,11 @@
+@@ -22,10 +31,20 @@
  };
  
  struct piano_sleep_ops {
@@ -32,8 +33,19 @@
 +	struct Scsi_Host *(*get_host)(dev_t image, struct mapped_device *data);
  	/* 返回受保护设备。必须确认镜像路径独立，所有数据访问均经过此设备。 */
  	int (*select_data)(dev_t image, dev_t *data);
- 	/* 在冻结用户进程前准备授权和独立看门狗。失败时不得遗留有效票据。 */
-@@ -37,7 +50,16 @@
+-	/* 在冻结用户进程前准备授权和独立看门狗。失败时不得遗留有效票据。 */
+-	int (*prepare)(struct mapped_device *data, dev_t image);
++	/*
++	 * 在冻结进程前准备授权和独立看门狗。返回持有引用的授权设备。
++	 * 专用平台设备必须是UFS控制器的直接供应方，恢复时由电源管理核心
++	 * 直调或由平台总线转发至驱动的piano_sleep_authorize。
++	 * 失败时保持authority为空，不得遗留有效票据。
++	 */
++	int (*prepare)(struct mapped_device *data, dev_t image, struct device **authority);
+ 	/* 暂停后只检查已准备好的状态，不能等待用户空间或受保护设备。 */
+ 	int (*validate)(struct mapped_device *data, dev_t image);
+ 	/* 镜像写完后提交认证信息。 */
+@@ -37,7 +56,20 @@
  	 * 不得等待已冻结的进程，也不得读写受保护设备。
  	 */
  	int (*abort_restore)(dev_t image);
@@ -43,18 +55,25 @@
 +	 * 不得等待中断、触发设备访问或分配内存。无法确认时必须拒绝快照。
 +	 */
 +	int (*vendor_link_off)(struct Scsi_Host *host);
-+	/* 仅限恢复内核。在控制器启用前核实本轮授权和设备身份，准备本次封装。 */
-+	int (*authorize_ufs)(struct mapped_device *data, struct ufs_hba *hba);
-+	/* 仅用新授权完成硬件槽更新并逐项核实，任何失败必须返回负errno。 */
++	/*
++	 * 在授权设备的restore中，向可信端验证本次启动、镜像和主机，
++	 * 重新取得仅本次有效的授权。不能访问UFS或依赖已冻结的监听进程。
++	 * 必须独立确认安全通信和唤醒路径可用，无法保证有界完成时拒绝调用。
++	 */
++	int (*authorize_ufs)(dev_t image, struct mapped_device *data, struct Scsi_Host *host);
++	/* 只用已取得的本次授权更新硬件槽并逐项核实。不得在这里等待授权。 */
 +	int (*reprogram_ufs)(struct mapped_device *data, struct ufs_hba *hba);
 +	/* 恢复后独立确认控制器已就绪、设备身份和所有密钥更新，再消费授权。 */
  	int (*refresh)(struct mapped_device *data);
  	/*
  	 * 原内核放弃本次休眠。即使prepare报错也须能安全撤销。
-@@ -49,4 +71,9 @@
+@@ -49,4 +81,12 @@
  };
  
  int __init piano_sleep_register(const struct piano_sleep_ops *ops);
++/* 作为专用授权设备的restore回调。不能再获取该设备锁。 */
++int piano_sleep_authorize(struct device *dev);
++bool piano_sleep_has_supplier(struct device *consumer, struct device *supplier);
 +/* 仅供内建的UFS核心使用。begin返回1表示受保护恢复，0表示普通启动。 */
 +enum piano_host_owner ufshcd_piano_owner(struct Scsi_Host *host);
 +bool ufshcd_piano_link_off(struct Scsi_Host *host);
@@ -91,20 +110,33 @@
  	if (!in_suspend) {
  #ifdef CONFIG_PIANO_SLEEP_GUARD
  		piano_restored = true;
-+		/* 在syscore_resume和任何设备恢复之前开始跟踪新的控制器会话。 */
-+		atomic_set_release(&piano_ufs_state, PIANO_UFS_WAIT);
++		/* 设备中断尚未恢复。此时触发的控制器重置不能使用旧会话。 */
++		atomic_set_release(&piano_ufs_state, PIANO_UFS_LOCKED);
  #endif
  		events_check_enabled = false;
  		clear_or_poison_free_pages();
+@@ -399,6 +407,11 @@
+ 	platform_finish(platform_mode);
+ 
+ 	dpm_resume_start(hibernation_resume_event(error));
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	/* 设备中断和早期回调已恢复。允许授权设备在其供应方恢复后发起请求。 */
++	if (piano_restored)
++		piano_arm_authority(error);
++#endif
+ 
+ 	return error;
+ }
 --- a/kernel/power/piano_sleep.h
 +++ b/kernel/power/piano_sleep.h
-@@ -9,13 +9,17 @@
+@@ -9,13 +9,19 @@
  #ifndef _POWER_PIANO_SLEEP_H
  #define _POWER_PIANO_SLEEP_H
  
 +#include <linux/atomic.h>
  #include <linux/device-mapper.h>
  #include <linux/piano_sleep.h>
++#include <linux/platform_device.h>
  #include <linux/sched/mm.h>
 +#include <scsi/scsi_host.h>
 +#include <trace/hooks/ufshcd.h>
@@ -113,17 +145,21 @@
  static const struct piano_sleep_ops *piano_ops __ro_after_init;
  static struct mapped_device *piano_data;
 +static struct Scsi_Host *piano_host;
++static struct device *piano_authority;
  static bool piano_attempted;
  static bool piano_paused;
  static bool piano_restored;
-@@ -27,15 +31,164 @@
+@@ -27,15 +33,206 @@
  	return ret > 0 ? -EPROTO : ret;
  }
  
 +/* 厂商模块内的UFS核心与内建核心都调用同一个Android受限钩子。 */
 +enum piano_ufs_state {
 +	PIANO_UFS_IDLE,
-+	PIANO_UFS_WAIT,
++	PIANO_UFS_LOCKED,
++	PIANO_UFS_ARMED,
++	PIANO_UFS_AUTHORIZING,
++	PIANO_UFS_AUTHORIZED,
 +	PIANO_UFS_HCE,
 +	PIANO_UFS_BUSY,
 +	PIANO_UFS_PROGRAMMED,
@@ -183,11 +219,52 @@
 +	return 0;
 +}
 +
++static bool piano_authority_linked(void)
++{
++	return piano_host && piano_sleep_has_supplier(piano_host->shost_gendev.parent,
++						    piano_authority);
++}
++
++/* 持有设备锁。按设备恢复的优先级，只接受驱动直调和平台总线的已知转发。 */
++static bool piano_restore_bound(struct device *dev)
++{
++	if (!dev_is_platform(dev) || !device_is_bound(dev) || !dev->driver ||
++	    !dev->driver->pm || dev->driver->pm->restore != piano_sleep_authorize)
++		return false;
++	if (dev->pm_domain)
++		return !dev->pm_domain->ops.restore;
++	if (dev->type && dev->type->pm)
++		return !dev->type->pm->restore;
++	if (dev->class && dev->class->pm)
++		return !dev->class->pm->restore;
++	return dev->bus->pm && dev->bus->pm->restore == platform_pm_restore;
++}
++
++static int piano_check_authority(bool frozen)
++{
++	struct device *dev = piano_authority;
++	bool bound;
++
++	if (!piano_authority_linked())
++		return -ENOLINK;
++	if (!device_trylock(dev))
++		return -EBUSY;
++	bound = piano_restore_bound(dev) && !dev->power.syscore &&
++		(!frozen || (dev->power.is_suspended && !dev->power.direct_complete));
++	device_unlock(dev);
++	return bound ? 0 : -EOPNOTSUPP;
++}
++
 +static int piano_check_frozen(void)
 +{
++	int ret;
++
 +	if (!piano_paused || !piano_data || !piano_host_ready(piano_host) ||
 +	    atomic_read(&piano_ufs_state) != PIANO_UFS_IDLE)
 +		return -EPERM;
++	ret = piano_check_authority(true);
++	if (ret)
++		return ret;
 +
 +	if (piano_owner == PIANO_HOST_BUILTIN)
 +		return ufshcd_piano_link_off(piano_host) ? 0 : -EOPNOTSUPP;
@@ -204,11 +281,11 @@
 +/* 只有内建核心能在控制器启用前后直接汇报状态。 */
 +int piano_sleep_ufs_begin(struct ufs_hba *hba)
 +{
-+	int old = atomic_cmpxchg(&piano_ufs_state, PIANO_UFS_WAIT, PIANO_UFS_HCE);
++	int old = atomic_cmpxchg(&piano_ufs_state, PIANO_UFS_AUTHORIZED, PIANO_UFS_HCE);
 +
 +	if (old == PIANO_UFS_IDLE)
 +		return 0;
-+	if (old == PIANO_UFS_WAIT && piano_owner == PIANO_HOST_BUILTIN &&
++	if (old == PIANO_UFS_AUTHORIZED && piano_owner == PIANO_HOST_BUILTIN &&
 +	    piano_host && hba == shost_priv(piano_host))
 +		return 1;
 +	atomic_set(&piano_ufs_state, PIANO_UFS_FAILED);
@@ -239,20 +316,18 @@
 +		return;
 +	}
 +
-+	expected = piano_owner == PIANO_HOST_BUILTIN ? PIANO_UFS_HCE : PIANO_UFS_WAIT;
++	expected = piano_owner == PIANO_HOST_BUILTIN ? PIANO_UFS_HCE : PIANO_UFS_AUTHORIZED;
 +	next = piano_owner == PIANO_HOST_BUILTIN ? PIANO_UFS_PROGRAMMED : PIANO_UFS_READY;
 +	if (atomic_cmpxchg(&piano_ufs_state, expected, PIANO_UFS_BUSY) != expected ||
 +	    !piano_paused || !piano_data || !piano_host || piano_owner == PIANO_HOST_INVALID ||
 +	    hba != shost_priv(piano_host) || hba != READ_ONCE(piano_observed) ||
 +	    !status || *status != -EOPNOTSUPP || !piano_sole_listener())
 +		piano_ops->quarantine(-EPERM);
-+	if (!dm_piano_idle(piano_data))
++	if (!in_task() || irqs_disabled() || !dm_piano_idle(piano_data))
 +		piano_ops->quarantine(-EBUSY);
 +
 +	flags = memalloc_noio_save();
-+	ret = piano_status(piano_ops->authorize_ufs(piano_data, hba));
-+	if (!ret)
-+		ret = piano_status(piano_ops->reprogram_ufs(piano_data, hba));
++	ret = piano_status(piano_ops->reprogram_ufs(piano_data, hba));
 +	memalloc_noio_restore(flags);
 +	if (ret)
 +		piano_ops->quarantine(ret);
@@ -284,7 +359,7 @@
  	piano_registered = *ops;
  	piano_ops = &piano_registered;
  	return 0;
-@@ -61,6 +214,7 @@
+@@ -61,6 +258,7 @@
  	if (ret)
  		piano_ops->quarantine(ret);
  
@@ -292,7 +367,7 @@
  	*pending = false;
  	swsusp_resume_device = 0;
  }
-@@ -76,12 +230,18 @@
+@@ -76,12 +274,18 @@
  		return -EPERM;
  	piano_attempted = true;
  
@@ -311,28 +386,39 @@
  		*pending = false;
  	} else if (state != PIANO_IMAGE_PENDING) {
  		return -EPROTO;
-@@ -97,6 +257,7 @@
+@@ -97,6 +301,9 @@
  	if (ret)
  		piano_ops->quarantine(ret);
  	piano_paused = false;
++	put_device(piano_authority);
++	piano_authority = NULL;
 +	piano_put_host();
  	dm_put(piano_data);
  	piano_data = NULL;
  }
-@@ -120,6 +281,12 @@
+@@ -120,7 +327,20 @@
  	if (!piano_data)
  		return -ENODEV;
  
+-	ret = piano_status(piano_ops->prepare(piano_data, swsusp_resume_device));
 +	ret = piano_bind_host(swsusp_resume_device, piano_data);
 +	if (ret) {
 +		dm_put(piano_data);
 +		piano_data = NULL;
 +		return ret;
 +	}
- 	ret = piano_status(piano_ops->prepare(piano_data, swsusp_resume_device));
++	ret = piano_status(piano_ops->prepare(piano_data, swsusp_resume_device,
++					    &piano_authority));
++	if (IS_ERR(piano_authority)) {
++		piano_authority = NULL;
++		ret = -EPROTO;
++	}
++	if (!ret)
++		ret = piano_check_authority(false);
  	if (ret) {
  		int err = piano_status(piano_ops->cancel());
-@@ -138,6 +305,8 @@
+ 
+@@ -138,6 +358,8 @@
  
  	if (!piano_data || piano_paused)
  		return -EINVAL;
@@ -341,21 +427,112 @@
  	if (pm_wakeup_pending())
  		return -EBUSY;
  	ret = dm_piano_pause(piano_data, freeze_deadline, &piano_paused);
-@@ -182,7 +351,14 @@
+@@ -164,6 +386,48 @@
+ 		piano_noirq != suspend_stats.failed_resume_noirq;
+ }
+ 
++/* 早期回调完成不代表可信端已就绪。这里只开放本次恢复的授权窗口。 */
++static void piano_arm_authority(int error)
++{
++	if (error)
++		piano_ops->quarantine(error);
++	if (!piano_paused || !piano_data || !piano_host_ready(piano_host) ||
++	    piano_check_authority(true) || piano_device_resume_failed() ||
++	    atomic_cmpxchg(&piano_ufs_state, PIANO_UFS_LOCKED,
++			   PIANO_UFS_ARMED) != PIANO_UFS_LOCKED)
++		piano_ops->quarantine(-EPERM);
++}
++
++/* 设备电源管理层已等待本设备的供应方，UFS控制器还在等待本设备完成。 */
++int piano_sleep_authorize(struct device *dev)
++{
++	unsigned int flags;
++	int ret;
++
++	if (!piano_ops || atomic_read_acquire(&piano_ufs_state) == PIANO_UFS_IDLE)
++		return -EPERM;
++	if (atomic_cmpxchg(&piano_ufs_state, PIANO_UFS_ARMED,
++			   PIANO_UFS_AUTHORIZING) != PIANO_UFS_ARMED ||
++	    dev != piano_authority || !in_task() || irqs_disabled() ||
++	    !piano_restore_bound(dev) || !piano_authority_linked() || !piano_host_ready(piano_host) ||
++	    !dm_piano_idle(piano_data))
++		piano_ops->quarantine(-EPERM);
++
++	flags = memalloc_noio_save();
++	ret = piano_status(piano_ops->authorize_ufs(swsusp_resume_device, piano_data,
++						  piano_host));
++	memalloc_noio_restore(flags);
++	if (ret)
++		piano_ops->quarantine(ret);
++	/* 其他设备可能正在异步恢复。全部完成后再核对恢复失败计数。 */
++	if (!piano_authority_linked() || !piano_host_ready(piano_host) ||
++	    !dm_piano_idle(piano_data) ||
++	    atomic_cmpxchg(&piano_ufs_state, PIANO_UFS_AUTHORIZING,
++			   PIANO_UFS_AUTHORIZED) != PIANO_UFS_AUTHORIZING)
++		piano_ops->quarantine(-EKEYREJECTED);
++	return 0;
++}
++
+ static void piano_finish_data(bool restored, int error)
+ {
+ 	unsigned int flags;
+@@ -182,7 +446,14 @@
  			piano_ops->quarantine(error);
  		if (piano_device_resume_failed())
  			piano_ops->quarantine(-EIO);
 +		if (atomic_read_acquire(&piano_ufs_state) != PIANO_UFS_READY ||
-+		    !piano_host_ready(piano_host))
++		    !piano_authority_linked() || !piano_host_ready(piano_host))
 +			piano_ops->quarantine(-EKEYREJECTED);
  		ret = piano_status(piano_ops->refresh(piano_data));
-+		if (!ret && (!piano_host_ready(piano_host) ||
++		if (!ret && (!piano_authority_linked() || !piano_host_ready(piano_host) ||
 +			     atomic_cmpxchg(&piano_ufs_state, PIANO_UFS_READY,
 +					    PIANO_UFS_IDLE) != PIANO_UFS_READY))
 +			piano_ops->quarantine(-EBUSY);
  	} else {
  		ret = piano_status(piano_ops->cancel());
  	}
+--- a/drivers/base/power/main.c
++++ b/drivers/base/power/main.c
+@@ -24,6 +24,9 @@
+ #include <linux/pm.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/pm-trace.h>
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++#include <linux/piano_sleep.h>
++#endif
+ #include <linux/pm_wakeirq.h>
+ #include <linux/interrupt.h>
+ #include <linux/sched.h>
+@@ -259,6 +262,29 @@
+        device_for_each_child(dev, &async, dpm_wait_fn);
+ }
+ 
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++/* 只接受已绑定的电源依赖。用于同步探测状态的链接不保证恢复顺序。 */
++bool piano_sleep_has_supplier(struct device *consumer, struct device *supplier)
++{
++	struct device_link *link;
++	bool found = false;
++	int idx;
++
++	if (!consumer || !supplier || consumer == supplier)
++		return false;
++	idx = device_links_read_lock();
++	list_for_each_entry_rcu_locked(link, &consumer->links.suppliers, c_node) {
++		if (link->supplier == supplier && READ_ONCE(link->status) == DL_STATE_ACTIVE &&
++		    !(READ_ONCE(link->flags) & (DL_FLAG_SYNC_STATE_ONLY | DL_FLAG_CYCLE))) {
++			found = true;
++			break;
++		}
++	}
++	device_links_read_unlock(idx);
++	return found;
++}
++#endif
++
+ static void dpm_wait_for_suppliers(struct device *dev, bool async)
+ {
+ 	struct device_link *link;
 --- a/drivers/ufs/core/ufshcd.c
 +++ b/drivers/ufs/core/ufshcd.c
 @@ -10,6 +10,10 @@
@@ -419,7 +596,7 @@
  }
  
  /**
-@@ -4804,6 +4838,7 @@
+@@ -4796,6 +4830,7 @@
  /**
   * ufshcd_hba_execute_hce - initialize the controller
   * @hba: per adapter instance
@@ -427,7 +604,7 @@
   *
   * The controller resets itself and controller firmware initialization
   * sequence kicks off. When controller is ready it will set
-@@ -4811,10 +4846,11 @@
+@@ -4803,10 +4838,11 @@
   *
   * Return: 0 on success, non-zero value on failure.
   */
@@ -441,7 +618,7 @@
  
  start:
  	if (ufshcd_is_hba_active(hba))
-@@ -4824,10 +4860,14 @@
+@@ -4816,10 +4852,14 @@
  	/* UniPro link is disabled at this point */
  	ufshcd_set_link_off(hba);
  
@@ -458,7 +635,7 @@
  
  	/*
  	 * To initialize a UFS host controller HCE bit must be set to 1.
-@@ -4861,7 +4901,9 @@
+@@ -4853,7 +4893,9 @@
  	/* enable UIC related interrupts */
  	ufshcd_enable_intr(hba, UFSHCD_UIC_MASK);
  
@@ -469,7 +646,7 @@
  
  	return 0;
  }
-@@ -4870,6 +4912,17 @@
+@@ -4862,6 +4904,17 @@
  {
  	int ret;
  
@@ -487,7 +664,7 @@
  	if (hba->quirks & UFSHCI_QUIRK_BROKEN_HCE) {
  		ufshcd_set_link_off(hba);
  		ufshcd_vops_hce_enable_notify(hba, PRE_CHANGE);
-@@ -4890,7 +4943,7 @@
+@@ -4882,7 +4935,7 @@
  
  		ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
  	} else {
@@ -496,7 +673,7 @@
  	}
  
  	return ret;
-@@ -9119,6 +9172,38 @@
+@@ -9131,6 +9184,38 @@
  	.sdev_groups		= ufshcd_driver_groups,
  };
  

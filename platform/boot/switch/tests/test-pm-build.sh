@@ -31,10 +31,13 @@ for setting in disable enable; do
     build drivers/ufs/core/ufshcd.o drivers/ufs/core/ufshcd-crypto.o \
           kernel/power/hibernate.o kernel/power/swap.o kernel/power/snapshot.o \
           drivers/md/dm.o drivers/md/dm-default-key.o drivers/base/power/main.o \
-          drivers/scsi/hosts.o drivers/android/vendor_hooks.o kernel/tracepoint.o
+          drivers/base/dd.o drivers/base/platform.o drivers/scsi/hosts.o \
+          drivers/android/vendor_hooks.o kernel/tracepoint.o
     obj=$out/kernel/power/hibernate.o
     ufs=$out/drivers/ufs/core/ufshcd.o
+    power=$out/drivers/base/power/main.o
     llvm-nm "$ufs" > "$out/ufs-symbols"
+    llvm-nm "$power" > "$out/power-symbols"
     llvm-nm "$obj" > "$out/symbols"
     llvm-nm "$out/kernel/power/swap.o" > "$out/swap-symbols"
     llvm-nm "$out/drivers/md/dm.o" > "$out/dm-symbols"
@@ -46,7 +49,10 @@ for setting in disable enable; do
         grep -Eq ' t piano_resume_store$' "$out/symbols"
         if grep -Eq ' t resume_store$' "$out/symbols"; then exit 1; fi
         grep -Eq ' t piano_ufs_reprogram$' "$out/symbols"
+        grep -Eq ' T piano_sleep_authorize$' "$out/symbols"
+        grep -Eq ' T piano_sleep_has_supplier$' "$out/power-symbols"
         required=(dm_get_md dm_piano_pause dm_piano_idle dm_piano_release dm_put scsi_host_put
+                  piano_sleep_has_supplier device_is_bound platform_bus_type platform_pm_restore
                   ufshcd_piano_owner ufshcd_piano_link_off android_rvh_probe_register
                   __tracepoint_android_rvh_ufs_reprogram_all_keys)
         for fn in "${required[@]}"; do
@@ -59,8 +65,9 @@ for setting in disable enable; do
         done
         grep -q 'android_rvh_ufs_reprogram_all_keys' "$out/ufs-symbols"
         grep -Eq ' T ufshcd_piano_owner$' "$out/ufs-symbols"
-        ld.lld -r "$obj" "$out/kernel/power/swap.o" "$ufs" "$out/drivers/ufs/core/ufshcd-crypto.o" \
-            "$out/drivers/md/dm.o" "$out/drivers/scsi/hosts.o" "$out/kernel/tracepoint.o" \
+        ld.lld -r "$obj" "$power" "$out/kernel/power/swap.o" "$ufs" "$out/drivers/ufs/core/ufshcd-crypto.o" \
+            "$out/drivers/base/dd.o" "$out/drivers/base/platform.o" "$out/drivers/md/dm.o" \
+            "$out/drivers/scsi/hosts.o" "$out/kernel/tracepoint.o" \
             "$out/drivers/android/vendor_hooks.o" -o "$out/guard.o"
         llvm-nm --undefined-only "$out/guard.o" > "$out/unresolved"
         for fn in "${required[@]}" "${hooks[@]}" piano_uncertain_header ufshcd_crypto_enable \
@@ -73,7 +80,7 @@ for setting in disable enable; do
         llvm-objdump -dr --disassemble-symbols=hibernation_available "$obj"
     else
         grep -Eq ' t resume_store$' "$out/symbols"
-        if grep -q piano_ "$out/symbols" "$out/swap-symbols" "$out/ufs-symbols" "$out/dm-symbols"; then
+        if grep -q piano_ "$out/symbols" "$out/swap-symbols" "$out/ufs-symbols" "$out/dm-symbols" "$out/power-symbols"; then
             exit 1
         fi
     fi

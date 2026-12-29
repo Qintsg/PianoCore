@@ -110,6 +110,52 @@ ufshcd_hba_enable在探测、初始化和控制器复位时均可能执行。钩
 
 恢复必须在存储请求仍被阻止时完成授权与密钥对象更新。[dm-default-key](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/md/dm-default-key.c)和[fscrypt](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/fs/crypto/inline_crypt.c)各自持有密钥对象。只更新已占用的槽位会遗漏后续分配使用的对象。控制器恢复路径还必须独立检查更新结果，失败时不得放行读写。[保护补丁](kernel.md)在生成快照前要求确认链路已关闭，恢复后要求独立核实主机状态。当前缺少厂商授权驱动和实机证据，保持自动恢复关闭。
 
+### 本机能否把长期封装转换成本次启动的封装
+
+在本机Ubuntu上从仓库根目录运行`bash platform/boot/switch/tools/audit-hwkm.sh`。工具要求有读取本次内核日志的权限，只查询设备关系、队列能力和启动日志。它按[发行记录](../../../../kernel/abi.json)选择已核对的驱动版本。缺少设备关联、日志不完整或当前队列模式与记录不一致时停止。
+
+2026-12-29，本机`7.4.0-rc2-piano113`的UFS控制器关联到同一个ICE设备的两条启动记录。硬件密钥管理器为HWKM v2，`sda`有64个硬件槽，队列当前只支持`raw_keys`。这描述的是Ubuntu队列接受的密钥类型，与Android磁盘上的加密状态无关。
+
+[ICE驱动](https://github.com/yzddmr6/linux-sm8750/blob/e87020348141086978e542fcd9661fbf4359e82a/drivers/soc/qcom/ice.c#L179-L190)只有在[SCM能力查询](https://github.com/yzddmr6/linux-sm8750/blob/e87020348141086978e542fcd9661fbf4359e82a/drivers/firmware/qcom/qcom_scm.c#L1496-L1507)全部成功后，才会输出本机看到的`Not using HWKM`。这四项是派生软件密钥材料、生成、准备和导入封装密钥。其中[准备操作](https://github.com/yzddmr6/linux-sm8750/blob/e87020348141086978e542fcd9661fbf4359e82a/drivers/firmware/qcom/qcom_scm.c#L1605-L1617)需要有效的长期封装，返回只在本次启动有效的临时封装。日志能证明固件报告有这些接口。本次没有向可信端提交任何密钥请求。
+
+本机Android的文件和元数据加密都使用`wrappedkey_v0`。[Android存储加密规范](https://source.android.com/docs/security/features/encryption/hw-wrapped-keys)区分了这条经KeyMint处理的旧路径和Android 17支持的主线`wrappedkey`路径。两者的存储格式不兼容。现有卷须继续使用原厂格式。改启动参数或切换Ubuntu的ICE模式无法给已有数据重新授权。
+
+还需由原厂确认两项条件。冷启动时，可信服务能否在挂载前认证镜像并保留单次恢复记录。恢复内核接管后，同一服务能否在用户进程冻结时验证记录、按原有身份策略重新授权文件和元数据密钥，并在完成后消费记录。只有同时满足这两项，下面的内核入口才能用于实际恢复。
+
+### QTEE请求在等谁
+
+小米公开的[平台配置](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/arch/arm64/configs/vendor/sun_perf.config#L228-L230)把SI Core和内存对象驱动编为模块。[SI Core](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/firmware/qcom/si_core/qcom_scm_invoke.c#L12-L46)收到`-EBUSY`时每轮休眠30毫秒，最多尝试200次。这只限制忙状态的重试次数。每次[底层调用](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/firmware/qcom_scm.c#L2325-L2385)本身还可能等待中断，不能把6秒当作整个请求的时限。
+
+[SI Core处理返回值](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/firmware/qcom/si_core/si_core.c#L999-L1017)时区分对象回调和旧式监听器。以下两条路径用piano-LAB的[公开模块源码](https://github.com/piano-LAB/android_kernel_xiaomi_sm8750-modules/blob/c342162f7a54c14e13b9872962d341f47004bf75/qcom/opensource/securemsm-kernel/Kbuild#L41-L48)核对，范围限于选择`si_core_xts`的构建。量产模块的具体实现尚待确认。
+
+- [对象回调](https://github.com/piano-LAB/android_kernel_xiaomi_sm8750-modules/blob/c342162f7a54c14e13b9872962d341f47004bf75/qcom/opensource/securemsm-kernel/smcinvoke/si_core_xts/smci.c#L1010-L1066)需要返回结果时，调用线程会等待[用户进程提交响应](https://github.com/piano-LAB/android_kernel_xiaomi_sm8750-modules/blob/c342162f7a54c14e13b9872962d341f47004bf75/qcom/opensource/securemsm-kernel/smcinvoke/si_core_xts/smci.c#L1177-L1210)。`TASK_FREEZABLE`允许线程参与冻结，无法让已冻结的进程应答。
+- [旧式监听器入口](https://github.com/piano-LAB/android_kernel_xiaomi_sm8750-modules/blob/c342162f7a54c14e13b9872962d341f47004bf75/qcom/opensource/securemsm-kernel/smcinvoke/si_core_xts/qseecom.c#L221-L239)虽然向代理登记了回调，这份实现直接返回`-EOPNOTSUPP`。
+
+诊断包分别统计[`smcinvoke`](https://github.com/piano-LAB/android_kernel_xiaomi_sm8750-modules/blob/c342162f7a54c14e13b9872962d341f47004bf75/qcom/opensource/securemsm-kernel/smcinvoke/si_core_xts/smci.c#L1778-L1790)和[`mem-object`](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/firmware/qcom/si_core/xts/mem-object.c#L528-L541)的平台设备绑定。驱动绑定成功仍须由厂商证明授权请求能在用户进程冻结期间独立完成，不能用等待监听器的调用测试这条路径。
+
+### 恢复内核如何等待安全服务
+
+小米公开的[存储控制器驱动](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/ufs/host/ufshcd-crypto-qti.c#L70-L87)在`reset_in_progress`置位时拒绝密钥编程。[主机重置函数](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/ufs/host/ufs-qcom.c#L950-L1037)在退出前清除此标志，[调用方](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/ufs/host/ufs-qcom.c#L5248-L5256)遇到错误也可能告警后返回成功。[UFS恢复流程](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/ufs/core/ufshcd.c#L7714-L7769)先重置设备，随后才尝试启用控制器。因此这个标志既不能证明重编程钩子一定受阻，也不能证明硬件重置成功。
+
+[ICE驱动](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/soc/qcom/ice.c#L339-L387)接收已经封装的密钥，由[SCM调用](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/firmware/qcom_scm.c#L1806-L1827)提交。这个接口只负责设置硬件槽。调用者仍需先取得本轮有效的封装。
+
+`QCOM_SCM_CALL_NORETRY`只限制忙状态下的重试。[安全调用实现](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/firmware/qcom_scm-smc.c#L129-L210)仍会获取信号量。可信端返回`QCOM_SCM_WAITQ_SLEEP`时，调用方会执行没有超时参数的`wait_for_completion`。在`qcom,scm-v1.1`路径上，[中断处理函数](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/firmware/qcom_scm.c#L2567-L2636)会调度工作项唤醒等待者。这些是源码中的依赖关系，尚未测到本机恢复时走哪条分支。
+
+小米的[ICE封装密钥编程路径](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/soc/qcom/ice.c#L365-L374)直接使用QTEE共享内存。[共享内存驱动](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/firmware/qtee_shmbridge.c#L487-L558)先建立内存池，启用共享内存桥成功后才登记默认桥。启用失败时仍可保留内存池并让探测返回成功。驱动还在分配内存前打印一次登记消息。因此设备绑定、分配成功和单条启动日志都不能证明登记完成。
+
+小米公开的[驱动表](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/firmware/qtee_shmbridge.c#L607-L614)没有休眠恢复回调。另一款平台的[高通SCM改动](https://github.com/OnePlusOSS/android_kernel_oneplus_sm8975/commit/1cc304168540ac41e9fba8c34af20b87e5613f46)在普通`restore`阶段重建共享内存登记。恢复出的旧句柄不能证明本次启动已经登记，也不能据此推断piano量产模块的行为。
+
+[实验补丁](../kernel/android-ufs-guard.patch)按[Linux设备依赖](https://docs.kernel.org/6.6/driver-api/device_link.html)安排恢复顺序。厂商驱动须在探测时建立依赖，先恢复安全通信所需的设备，再恢复专用授权设备，最后恢复UFS控制器。授权设备及其依赖不能反过来等待UFS。补丁只检查已有依赖，不给当前设备增加链接。
+
+1. `prepare`返回持有引用的专用平台设备。SCSI主机的父设备必须直接依赖它，链接状态必须是`DL_STATE_ACTIVE`。仅同步探测状态的链接和循环依赖都不接受。
+2. 准备时、设备冻结后和恢复授权前，内核都在设备锁内核对驱动绑定和[恢复回调的选择顺序](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/base/power/main.c#938)。只接受直接调用驱动的`piano_sleep_authorize`或由[平台总线](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/base/platform.c#1217)转发。电源域、设备类型或设备类接管恢复时拒绝继续。建立快照前还要确认授权设备参加了冻结。
+3. 镜像返回后，内核将保护状态设为`PIANO_UFS_LOCKED`。[设备中断恢复](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/base/power/main.c#759)和[早期回调完成](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/base/power/main.c#857)后，内核才允许发起一次请求。普通设备可能并发恢复，电源管理层按依赖等待。厂商驱动还须确认本次启动的共享内存、时钟、中断、工作项和独立看门狗均已就绪。
+4. 授权设备执行`piano_sleep_authorize`时已持有本设备锁，不能重复获取。`authorize_ufs`接收镜像设备号、隔离映射和SCSI主机。可信端须核对启动身份和单次恢复记录。回调前后分别检查映射队列、设备依赖和主机身份。只有全部通过才能进入`PIANO_UFS_AUTHORIZED`。缺少授权或重复授权都不能放行。所有设备恢复后再检查错误计数。
+
+授权前，内建UFS核心会拒绝启用控制器。对[原厂模块](kernel.md)，保护补丁只能拦截提前到达的重编程钩子，无法确定控制器何时开始重置。厂商驱动需要独立核实重置时序和结果。
+
+用户进程仍被冻结。授权和槽位重编程都必须能在规定时间内完成，不能依赖用户空间监听器或暂时不可用的UFS。尚未确认量产驱动支持这条授权路径，恢复入口保持关闭。
+
 ### 原厂安全休眠组件与失败处理
 
 [高通公开的安全休眠驱动](https://android.googlesource.com/kernel/msm/+/refs/heads/android-msm-p11-5.15-tm-wear-kr3-dr-p11/drivers/soc/qcom/qcom_secure_hibernation.c)在准备休眠时调用secs2d，配合页面加密及镜像保存钩子。这份代码来自其他设备的5.15分支，不能据此认定本机支持该机制。保护休眠镜像和为/data重新授权是两件事。
