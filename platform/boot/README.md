@@ -1,6 +1,10 @@
 # 启动和系统切换
 
-当前的Visor 1.5.7菜单包含两个入口，默认选中HyperOS。Ubuntu直接调用[PianoGunyah.efi](../virtualization/gunyah/)，无需单独的虚拟化入口。
+2026-12-29在开发机运行`bootctl status`，显示UEFI 2.70、Project Silicium 1.00和Visor 1.5.7。`LoaderEntries`列出`hyperos`、`ubuntu`，`LoaderEntrySelected`为`ubuntu`。按[本机菜单模板](switch/scripts/visor-piano.conf.in)，默认HyperOS调用`AndroidBoot.efi`，Ubuntu调用[PianoGunyah.efi](../virtualization/gunyah/)。
+
+[piano-uefi的设备适配](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi/blob/c8ebf96d40573a3dc732aa79621ea673933bfeba/docs/DETAILS.md#L148-L155)使用Mu-Silicium固件框架，内存映射和平台配置表来自[Project SunUEFI](https://github.com/slwyts/Project-SunUEFI)。`sunuefi_esp`和`sunuefi_root`是本机分区名。识别正在使用的固件应查本次启动报告，分区名和固件版本字符串都不能确定具体的源码提交。
+
+Visor负责选择启动入口，PianoSwitch负责发起切换。原厂引导器交给Android的内核和设备树由[AndroidBoot](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi/blob/c8ebf96d40573a3dc732aa79621ea673933bfeba/uefi/pianoPkg/Application/AndroidBoot/AndroidBoot.c#L172-L226)接手。交替休眠还需要[Android侧的镜像认证和跨启动授权](switch/docs/qtee.md)，菜单无法完成这些操作。
 
 | 目标 | 入口 | 状态 |
 | --- | --- | --- |

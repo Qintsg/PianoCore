@@ -22,6 +22,8 @@ bash tests/test-cold.sh "$ESP_IMAGE"
 
 ## 选择与恢复
 
+2026-12-29，开发机的`bootctl status`显示Visor 1.5.7提供单次启动选择。该标志和同一次启动内的变量读回都无法证明选择能跨重启保存。[piano-uefi的说明](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi/blob/c8ebf96d40573a3dc732aa79621ea673933bfeba/README.md#L42-L54)指出其固件变量重启后会丢失。[该项目构建Visor时](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi/blob/c8ebf96d40573a3dc732aa79621ea673933bfeba/tools/esp/make-esp.sh#L39-L55)另外应用了[单次启动文件补丁](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi/blob/c8ebf96d40573a3dc732aa79621ea673933bfeba/tools/esp/visor-oneshot-file.patch)，读取`EFI/visor/oneshot`。版本号相同的Visor可能带有不同补丁。本机尚未确认该文件接口，也未验证变量能否在重启后自动选中目标。PianoSwitch当前不写这个文件。
+
 Android原厂内核没有提供可用的efivarfs写入路径。Visor 1.5.7的[配置读取代码](https://github.com/IO-ZetZor/Visor-BootManager/blob/71a05b5945e37903cfeeaf69c76220fdf5861ac9/src/config/config.c)会继续应用主题的全局选项。模块仅在确认原主题与预期相同后，同目录暂存、同步并替换`EFI/visor/themes/twilight.conf`，设`default=1`、`timeout=5`。卸载后重新只读挂载，检查结果再请求Android正常重启。启动文件和`boot.conf`保持原样。
 
 进入Ubuntu时由systemd服务还原，若在菜单改选Android则由模块的`service.sh`还原。中断或服务未运行时，菜单可能继续预选Ubuntu。此时手动选择所需入口，确认服务恢复主题后再卸载模块。遇到未知主题或不同固件时，停止操作，保留文件。恢复服务只能撤销本工具识别的内容，无法修复断电导致的FAT损坏。

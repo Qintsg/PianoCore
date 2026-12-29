@@ -26,9 +26,11 @@ Android 16和17的两份补丁都要求可信的早期环境在调用前完成UF
 
 `android/early/first-stage.patch`基于AOSP android16-release的system/core。含/piano的实验构建仅在普通启动时进行只读检查。要求内核未提供disk且恢复设备为0:0。首次挂载前由`src/piano_probe.h`调用`resolve`检查映射身份和libblkid签名，仅接受普通交换区。遇到S1SUSPEND或未知签名会终止本次init流程，可能触发设备重启。实验路径不写/sys/power/resume，不生成/dev/.piano-resume。缺少/piano时沿用AOSP行为。此保护只覆盖实验分支，不能隔离其他引导入口或恢复后内核的读写。
 
-### SunUEFI与Android解锁
+### 固件交接与Android解锁
 
-[AndroidBoot](https://raw.githubusercontent.com/slwyts/Project-SunUEFI/ae4df5b1970c6fce4ec5d77c791e850326b84268/uefi/components/android-boot/Applications/AndroidBoot/AndroidBoot.c)接收ABL预载的内核、ramdisk和设备树，在交接前释放TrustZone监听器。Visor只传递一次性启动目标。密钥不经过ESP、EFI变量、设备树或内核命令行。
+开发机的[固件和菜单](../../README.md)分别报告Project Silicium和Visor。以piano-uefi公开源码为参照，[选择器](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi/blob/c8ebf96d40573a3dc732aa79621ea673933bfeba/selector/boot.c#L74-L98)记录ABL预载的Android内核和设备树等信息。[AndroidBoot](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi/blob/c8ebf96d40573a3dc732aa79621ea673933bfeba/uefi/pianoPkg/Application/AndroidBoot/AndroidBoot.c#L187-L226)检查交接记录，调用[固件接口](https://github.com/xiaomi-pad-8-pro-development/android_device_xiaomi_piano-uefi/blob/c8ebf96d40573a3dc732aa79621ea673933bfeba/uefi/pianoPkg/Application/AndroidBoot/AndroidBoot.c#L31-L50)释放TrustZone监听器，成功退出UEFI启动服务后才进入Android内核。
+
+释放监听器能让Android重新登记自己的服务。这个步骤无法为休眠镜像或存储密钥签发新授权。Visor只处理启动选择，密钥不经过ESP、EFI变量、设备树或内核命令行。
 
 `src/unlock.c`是早期解锁程序的Linux实验实现。受信任的父进程通过匿名管道传入64字节高熵口令并关闭写端。程序检查LUKS2 UUID，只允许块设备，使用libcryptsetup创建系统专属映射。输入缓冲区锁定在内存中，用完清零。随后由`src/piano_probe.h`和`resolve`检查映射与交换区。这一步仍需要在Android移植依赖并接入可信密钥服务。当前测试使用临时随机口令，不验证跨启动密钥持久性。
 
