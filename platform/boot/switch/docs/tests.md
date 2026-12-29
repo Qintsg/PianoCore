@@ -43,7 +43,9 @@ sudo bash tests/test-ubuntu-early.sh
 
 在Ubuntu安装f2fs-tools、e2fsprogs和util-linux后可运行`sudo bash tests/test-pin.sh`。脚本在/run的临时F2FS回环卷上固定128MiB文件，写入三个位置，卸载后重新只读挂载，比较固定标记、文件范围和样本内容。测试不接触Android分区，不证明Android的加密映射能在首次挂载前重建。
 
-## UFS电源目标
+## 存储特征与UFS电源目标
+
+`make check`编译并运行`storage-report`。它用glibc读取本进程的挂载表，只输出`/data`的F2FS记录是否显示`hybrid`，对其他文件系统和缺少唯一记录的情况报告无法判断。核对报告包时，在空目录中解出`storage-report`和`ufs-report.sh`，分别用普通账号执行。两者不访问块设备内容，也不触发文件固定操作。Android端需另行确认实际挂载结果。
 
 `busybox sh android/module/ufs-report.sh`读取[系统休眠与运行时电源目标](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/ufs/core/ufs-sysfs.c)。本机Ubuntu用sh与BusyBox分别读到系统目标为`SLEEP`和`HIBERN8`。从实际构建的报告ZIP中取出脚本再运行，strace只观察到读取属性和写入标准输出。从报告包取出的设备号检查在Ubuntu的实际`/sys/power/resume`为`0:0`时，用sh和BusyBox都会拒绝继续。Android系统自己的配置还需单独确认。
 

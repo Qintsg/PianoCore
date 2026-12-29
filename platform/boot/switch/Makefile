@@ -5,7 +5,7 @@
 # 只构建本地程序，硬件和回环卷测试须单独执行。
 CFLAGS := -O2 -Wall -Wextra -Werror
 BIN := private
-TOOLS := resolve unlock probe-test test-fscrypt reserve-android loop-map route-check hold-share pin-query
+TOOLS := resolve unlock probe-test test-fscrypt reserve-android loop-map route-check hold-share pin-query storage-report
 
 .PHONY: native check modules visor cold
 native: $(addprefix $(BIN)/,$(TOOLS))
@@ -40,12 +40,16 @@ $(BIN)/hold-share: src/hold-share.c | $(BIN)
 $(BIN)/pin-query: android/native/pin-query.c | $(BIN)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -static -s $< -o $@
 
+$(BIN)/storage-report: android/native/storage-report.c | $(BIN)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -static -s $< -o $@
+
 check: native
 	@set -e; for f in tests/*.sh scripts/*.sh tools/*.sh ubuntu/*.sh; do bash -n "$$f"; done
 	@set -e; for f in runtime/*.sh android/module/*.sh android/cold/*.sh; do sh -n "$$f"; done
 	@test "$$(printf 'ubuntu\n' | $(BIN)/route-check)" = ubuntu
 	@test "$$(printf 'hyperos\n' | $(BIN)/route-check)" = hyperos
 	@! printf 'ubuntu/..\n' | $(BIN)/route-check
+	@$(BIN)/storage-report
 
 visor:
 	bash scripts/build-visor.sh "$(VISOR_SRC)"

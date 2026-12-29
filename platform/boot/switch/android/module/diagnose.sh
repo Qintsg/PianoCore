@@ -16,7 +16,7 @@ awk -v id="$dev" '$3==id && $4=="/" && $5=="/mnt/rescue"{ok=1} END{exit !ok}' /p
 report=$("$bb" mktemp /mnt/rescue/Piano-Switch-Report.XXXXXXXX)
 echo "报告 $report"
 {
-    echo 'PianoSwitch 检查 1.1'
+    echo 'PianoSwitch 检查 1.2'
     for field in state disk resume resume_offset; do
         if [ -r "/sys/power/$field" ]; then echo "$field $(cat "/sys/power/$field")"; fi
     done
@@ -26,6 +26,7 @@ echo "报告 $report"
     done
     echo 'init启动计时原值，阶段耗时和服务启动时间需分开解读'
     getprop | awk -F'[][]' '$2 ~ /^ro\.boottime\./ && tolower($2) ~ /keymint|keymaster|qsee|vold|keystore|first_stage_mount|rpmb|smcinvoke/ && $4 ~ /^[0-9]+$/ {print $2,$4}'
+    ./storage-report
     "$bb" sh ./ufs-report.sh
     rc=0
     "$bb" sh ./android-check.sh || rc=$?

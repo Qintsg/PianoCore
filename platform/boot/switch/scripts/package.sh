@@ -24,17 +24,18 @@ touch "$temp/skip_mount"
 (cd "$temp" && zip -Xq module.zip action.sh switch.sh android-check.sh esp-request.sh module.prop LICENSE Visor-LICENSE.txt skip_mount private/*.efi pin-query private/hold-share)
 mv "$temp/module.zip" private/PianoSwitch.zip
 install -m 0644 android/module/diagnose-install.sh "$temp/customize.sh"
+gcc -O2 -Wall -Wextra -Werror -static -s android/native/storage-report.c -o "$temp/storage-report"
 install -m 0755 android/module/diagnose.sh android/module/ufs-report.sh "$temp/"
 cat > "$temp/module.prop" <<'EOF'
 id=piano_switch_report
 name=PianoSwitch Report
-version=1.1
-versionCode=2
+version=1.2
+versionCode=3
 author=Qintsg
 description=导入时保存本机休眠条件报告，无开机任务。
 EOF
-(cd "$temp" && zip -Xq report.zip customize.sh diagnose.sh ufs-report.sh android-check.sh module.prop LICENSE skip_mount pin-query)
-mv "$temp/report.zip" private/PianoSwitch-Report-1.1.zip
+(cd "$temp" && zip -Xq report.zip customize.sh diagnose.sh ufs-report.sh android-check.sh module.prop LICENSE skip_mount pin-query storage-report)
+mv "$temp/report.zip" private/PianoSwitch-Report-1.2.zip
 gcc -O2 -Wall -Wextra -Werror -static -s android/native/reserve-android.c -o "$temp/reserve-android"
 install -m 0644 android/module/reserve-install.sh "$temp/customize.sh"
 install -m 0755 android/module/reserve-run.sh "$temp/"
