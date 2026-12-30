@@ -51,6 +51,7 @@ trap 'rm -- "$symbols"' EXIT
 llvm-nm --defined-only "$out/vmlinux" > "$symbols"
 for fn in piano_sleep_register piano_resume_store piano_uncertain_header piano_ufs_reprogram piano_sleep_ufs_begin \
           piano_sleep_authorize piano_sleep_has_supplier piano_sleep_ufs_end \
+          piano_check_key piano_keys_protected piano_block_keys piano_reset_failed piano_reprogram_slots \
           ufshcd_piano_owner ufshcd_piano_link_off \
           dm_piano_pause dm_piano_idle dm_piano_release default_key_map \
           fscrypt_prepare_inline_crypt_key blk_crypto_reprogram_all_keys; do

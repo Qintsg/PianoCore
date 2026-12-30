@@ -6,13 +6,22 @@
 # 绑定内建UFS主机，要求恢复内核重新取得本次启动的授权。
 --- a/include/linux/piano_sleep.h
 +++ b/include/linux/piano_sleep.h
-@@ -13,6 +13,15 @@
+@@ -13,6 +13,24 @@
  #include <linux/types.h>
  
  struct mapped_device;
 +struct device;
 +struct ufs_hba;
 +struct Scsi_Host;
++struct scsi_device;
++struct blk_crypto_key;
++struct blk_crypto_profile;
++
++/* 可信端认证的非零启动代号。每次启动唯一，不能用内核地址或本地时钟代替。 */
++struct piano_boot_binding {
++	u64 source;
++	u64 current_boot;
++};
 +
 +enum piano_host_owner {
 +	PIANO_HOST_INVALID,
@@ -22,15 +31,15 @@
  
  /* 必须由可信端明确区分空卷与待恢复镜像。未赋值时拒绝两种操作。 */
  enum piano_image_state {
-@@ -22,10 +31,20 @@
+@@ -22,23 +40,55 @@
  };
  
  struct piano_sleep_ops {
 +	/*
-+	 * 返回持有引用的唯一UFS主机或ERR_PTR。冷启动时data为空。
++	 * 返回持有scsi_device_get引用的UFS逻辑单元或ERR_PTR。冷启动时data为空。
 +	 * 须验证卷拓扑、驱动版本、硬件封装能力和控制器身份。厂商HBA视为不透明对象。
 +	 */
-+	struct Scsi_Host *(*get_host)(dev_t image, struct mapped_device *data);
++	struct scsi_device *(*get_lun)(dev_t image, struct mapped_device *data);
  	/* 返回受保护设备。必须确认镜像路径独立，所有数据访问均经过此设备。 */
  	int (*select_data)(dev_t image, dev_t *data);
 -	/* 在冻结用户进程前准备授权和独立看门狗。失败时不得遗留有效票据。 */
@@ -41,15 +50,24 @@
 +	 * 直调或由平台总线转发至驱动的piano_sleep_authorize。
 +	 * 失败时保持authority为空，不得遗留有效票据。
 +	 */
-+	int (*prepare)(struct mapped_device *data, dev_t image, struct device **authority);
++	int (*prepare)(struct mapped_device *data, dev_t image, struct device **authority,
++		       u64 *source_boot);
  	/* 暂停后只检查已准备好的状态，不能等待用户空间或受保护设备。 */
  	int (*validate)(struct mapped_device *data, dev_t image);
  	/* 镜像写完后提交认证信息。 */
-@@ -37,7 +56,20 @@
+ 	int (*seal)(dev_t image);
+-	/* 验证本次启动、卷和计数。仅PENDING保留一次性授权，失败时不得留有授权。 */
+-	int (*authenticate)(dev_t image, enum piano_image_state *state);
++	/* 仅PENDING保留一次性授权并返回两次启动的绑定。失败时不得留有授权。 */
++	int (*authenticate)(dev_t image, enum piano_image_state *state,
++			    struct piano_boot_binding *binding);
+ 	/*
+ 	 * 冷启动失败时只撤销本次尝试的授权。未取得授权也可调用，且不得将镜像标记为空卷。
  	 * 不得等待已冻结的进程，也不得读写受保护设备。
  	 */
  	int (*abort_restore)(dev_t image);
 -	/* 恢复内核从可信端重新取得本次授权，核验全部密钥更新后消费票据。 */
+-	int (*refresh)(struct mapped_device *data);
 +	/*
 +	 * 仅限厂商核心。设备冻结后，须能从厂商驱动确认链路已断电且恢复将执行重置。
 +	 * 不得等待中断、触发设备访问或分配内存。无法确认时必须拒绝快照。
@@ -57,19 +75,35 @@
 +	int (*vendor_link_off)(struct Scsi_Host *host);
 +	/*
 +	 * 在授权设备的restore中，向可信端验证本次启动、镜像和主机，
-+	 * 重新取得仅本次有效的授权。不能访问UFS或依赖已冻结的监听进程。
++	 * 重新取得仅本次有效的授权，核实冷启动预留的同一事务和全部存活的封装对象。
++	 * 不能访问UFS或依赖已冻结的监听进程。
 +	 * 必须独立确认安全通信和唤醒路径可用，无法保证有界完成时拒绝调用。
 +	 */
-+	int (*authorize_ufs)(dev_t image, struct mapped_device *data, struct Scsi_Host *host);
-+	/* 只用已取得的本次授权更新硬件槽并逐项核实。不得在这里等待授权。 */
-+	int (*reprogram_ufs)(struct mapped_device *data, struct ufs_hba *hba);
++	int (*authorize_ufs)(dev_t image, struct mapped_device *data, struct Scsi_Host *host,
++			     struct piano_boot_binding *binding);
++	/*
++	 * 核对本次授权下的封装对象、有效期、控制器和访问策略。覆盖恢复后新建的对象。
++	 * 在块层锁内只查询本地记录，不得休眠。返回同一逻辑密钥在本次启动的不可变对象。
++	 * 旧对象禁止原地修改或直接返回。绑定在本次启动中保持稳定直到对象被逐出并销毁。
++	 */
++	int (*resolve_key)(const struct blk_crypto_profile *profile, const struct blk_crypto_key *key,
++			   u64 boot, const struct blk_crypto_key **active);
 +	/* 恢复后独立确认控制器已就绪、设备身份和所有密钥更新，再消费授权。 */
- 	int (*refresh)(struct mapped_device *data);
++	int (*refresh)(struct mapped_device *data, u64 boot);
  	/*
  	 * 原内核放弃本次休眠。即使prepare报错也须能安全撤销。
-@@ -49,4 +81,12 @@
+ 	 * 放行前须确认原存储会话可用，失败返回负errno，不能依赖受保护设备。
+@@ -48,5 +98,20 @@
+ 	void (*quarantine)(int error) __noreturn;
  };
  
++int piano_reprogram_slots(struct blk_crypto_profile *profile);
++const struct blk_crypto_key *piano_check_key(const struct blk_crypto_profile *profile,
++					     const struct blk_crypto_key *key, bool restoring);
++void piano_block_keys(void);
++bool piano_keys_protected(const struct blk_crypto_profile *profile,
++			  const struct blk_crypto_key *key);
++void __noreturn piano_reset_failed(int error);
  int __init piano_sleep_register(const struct piano_sleep_ops *ops);
 +/* 作为专用授权设备的restore回调。不能再获取该设备锁。 */
 +int piano_sleep_authorize(struct device *dev);
@@ -129,11 +163,14 @@
  }
 --- a/kernel/power/piano_sleep.h
 +++ b/kernel/power/piano_sleep.h
-@@ -9,13 +9,19 @@
+@@ -9,13 +9,26 @@
  #ifndef _POWER_PIANO_SLEEP_H
  #define _POWER_PIANO_SLEEP_H
  
 +#include <linux/atomic.h>
++#include <linux/blk-crypto-profile.h>
++#include <linux/blkdev.h>
++#include <scsi/scsi_device.h>
  #include <linux/device-mapper.h>
  #include <linux/piano_sleep.h>
 +#include <linux/platform_device.h>
@@ -145,11 +182,15 @@
  static const struct piano_sleep_ops *piano_ops __ro_after_init;
  static struct mapped_device *piano_data;
 +static struct Scsi_Host *piano_host;
++static struct scsi_device *piano_lun;
++static struct blk_crypto_profile *piano_profile;
++static u64 piano_source_boot;
++static u64 piano_current_boot;
 +static struct device *piano_authority;
  static bool piano_attempted;
  static bool piano_paused;
  static bool piano_restored;
-@@ -27,15 +33,206 @@
+@@ -27,15 +40,285 @@
  	return ret > 0 ? -EPROTO : ret;
  }
  
@@ -173,6 +214,27 @@
 +
 +static void piano_ufs_reprogram(void *unused, struct ufs_hba *hba, int *status);
 +
++/* 首次恢复后持续检查。下一次休眠取消时仍须保留上次取得的启动代号。 */
++bool piano_keys_protected(const struct blk_crypto_profile *profile,
++			  const struct blk_crypto_key *key)
++{
++	return (key->crypto_cfg.key_type == BLK_CRYPTO_KEY_TYPE_HW_WRAPPED ||
++		(profile->key_types_supported & BLK_CRYPTO_KEY_TYPE_HW_WRAPPED)) &&
++		(atomic_read_acquire(&piano_ufs_state) != PIANO_UFS_IDLE ||
++		 READ_ONCE(piano_current_boot));
++}
++
++/* 在块层写锁内关闭取槽入口，随后才允许释放锁并进入隔离。 */
++void piano_block_keys(void)
++{
++	atomic_set_release(&piano_ufs_state, PIANO_UFS_FAILED);
++}
++
++void __noreturn piano_reset_failed(int error)
++{
++	piano_ops->quarantine(piano_status(error));
++}
++
 +/* Android 6.6的受限钩子允许两个监听者。其他回调也能更改同一返回值。 */
 +static bool piano_sole_listener(void)
 +{
@@ -189,30 +251,80 @@
 +	return sole;
 +}
 +
++/* 哈希表和请求仍引用原对象。只有可信驱动确认的本次封装能交给硬件。 */
++const struct blk_crypto_key *piano_check_key(const struct blk_crypto_profile *profile,
++					     const struct blk_crypto_key *key, bool restoring)
++{
++	const struct blk_crypto_key *active = NULL;
++	u64 boot;
++	int ret;
++
++	if (!restoring && !piano_keys_protected(profile, key))
++		return key;
++	if (atomic_read_acquire(&piano_ufs_state) !=
++	    (restoring ? PIANO_UFS_BUSY : PIANO_UFS_IDLE) ||
++	    (restoring && profile != piano_profile) || !piano_sole_listener() ||
++	    profile->key_types_supported != BLK_CRYPTO_KEY_TYPE_HW_WRAPPED ||
++	    key->crypto_cfg.key_type != BLK_CRYPTO_KEY_TYPE_HW_WRAPPED)
++		return ERR_PTR(-EKEYREJECTED);
++	boot = READ_ONCE(piano_current_boot);
++	if (!boot || !piano_ops)
++		return ERR_PTR(-EPERM);
++	ret = piano_status(piano_ops->resolve_key(profile, key, boot, &active));
++	if (ret)
++		return ERR_PTR(ret);
++	if (IS_ERR_OR_NULL(active) || (restoring && active == key) ||
++	    active->crypto_cfg.key_type != BLK_CRYPTO_KEY_TYPE_HW_WRAPPED ||
++	    active->crypto_cfg.crypto_mode != key->crypto_cfg.crypto_mode ||
++	    active->crypto_cfg.data_unit_size != key->crypto_cfg.data_unit_size ||
++	    active->crypto_cfg.dun_bytes != key->crypto_cfg.dun_bytes ||
++	    active->data_unit_size_bits != key->data_unit_size_bits ||
++	    !active->size || active->size > BLK_CRYPTO_MAX_HW_WRAPPED_KEY_SIZE)
++		return ERR_PTR(-EKEYREJECTED);
++	return active;
++}
++
 +/* 每次启动必须观察到真实调用。主机指针只在同一个内核内比较。 */
 +static bool piano_host_ready(struct Scsi_Host *host)
 +{
-+	return host && piano_owner != PIANO_HOST_INVALID &&
++	return host && piano_lun && piano_lun->host == host && scsi_device_online(piano_lun) &&
++		READ_ONCE(piano_lun->sdev_state) != SDEV_CANCEL &&
++		piano_lun->request_queue && !blk_queue_dying(piano_lun->request_queue) &&
++		piano_profile && piano_lun->request_queue->crypto_profile == piano_profile &&
++		piano_profile->dev == host->shost_gendev.parent &&
++		piano_profile->key_types_supported == BLK_CRYPTO_KEY_TYPE_HW_WRAPPED &&
++		piano_profile->num_slots && piano_profile->slots &&
++		piano_profile->ll_ops.keyslot_program && piano_owner != PIANO_HOST_INVALID &&
 +		ufshcd_piano_owner(host) == piano_owner &&
 +		READ_ONCE(piano_observed) == shost_priv(host) && piano_sole_listener();
 +}
 +
 +static int piano_bind_host(dev_t image, struct mapped_device *data)
 +{
++	struct scsi_device *lun;
 +	struct Scsi_Host *host;
 +
 +	if (piano_host || atomic_read(&piano_ufs_state) != PIANO_UFS_IDLE)
 +		return -EBUSY;
-+	host = piano_ops->get_host(image, data);
-+	if (IS_ERR(host))
-+		return PTR_ERR(host);
-+	if (!host)
++	lun = piano_ops->get_lun(image, data);
++	if (IS_ERR(lun))
++		return PTR_ERR(lun);
++	if (!lun)
 +		return -ENODEV;
++	if (!lun->host || !lun->request_queue) {
++		scsi_device_put(lun);
++		return -ENODEV;
++	}
++	host = lun->host;
++	piano_lun = lun;
++	piano_profile = lun->request_queue->crypto_profile;
 +	piano_owner = ufshcd_piano_owner(host);
 +	if (!piano_host_ready(host) ||
 +	    (piano_owner == PIANO_HOST_VENDOR && !piano_ops->vendor_link_off)) {
 +		piano_owner = PIANO_HOST_INVALID;
-+		scsi_host_put(host);
++		piano_profile = NULL;
++		piano_lun = NULL;
++		scsi_device_put(lun);
 +		return -EOPNOTSUPP;
 +	}
 +	piano_host = host;
@@ -273,7 +385,9 @@
 +
 +static void piano_put_host(void)
 +{
-+	scsi_host_put(piano_host);
++	scsi_device_put(piano_lun);
++	piano_profile = NULL;
++	piano_lun = NULL;
 +	piano_host = NULL;
 +	piano_owner = PIANO_HOST_INVALID;
 +}
@@ -309,6 +423,12 @@
 +	int expected, next, ret;
 +
 +	if (atomic_read_acquire(&piano_ufs_state) == PIANO_UFS_IDLE) {
++		if (READ_ONCE(piano_current_boot) &&
++		    (hba != READ_ONCE(piano_observed) || !status ||
++		     *status != -EOPNOTSUPP || !piano_sole_listener())) {
++			piano_block_keys();
++			piano_reset_failed(-EPERM);
++		}
 +		/* 普通启动保留原始返回值。多主机或主机更换后拒绝本次启动的休眠。 */
 +		old = cmpxchg(&piano_observed, NULL, hba);
 +		if (old && old != hba)
@@ -321,17 +441,17 @@
 +	if (atomic_cmpxchg(&piano_ufs_state, expected, PIANO_UFS_BUSY) != expected ||
 +	    !piano_paused || !piano_data || !piano_host || piano_owner == PIANO_HOST_INVALID ||
 +	    hba != shost_priv(piano_host) || hba != READ_ONCE(piano_observed) ||
-+	    !status || *status != -EOPNOTSUPP || !piano_sole_listener())
++	    !status || *status != -EOPNOTSUPP || !piano_host_ready(piano_host))
 +		piano_ops->quarantine(-EPERM);
-+	if (!in_task() || irqs_disabled() || !dm_piano_idle(piano_data))
++	if (!in_task() || in_atomic() || irqs_disabled() || !dm_piano_idle(piano_data))
 +		piano_ops->quarantine(-EBUSY);
 +
 +	flags = memalloc_noio_save();
-+	ret = piano_status(piano_ops->reprogram_ufs(piano_data, hba));
++	ret = piano_status(piano_reprogram_slots(piano_profile));
 +	memalloc_noio_restore(flags);
 +	if (ret)
 +		piano_ops->quarantine(ret);
-+	if (!piano_sole_listener() ||
++	if (!piano_host_ready(piano_host) || !dm_piano_idle(piano_data) ||
 +	    atomic_cmpxchg(&piano_ufs_state, PIANO_UFS_BUSY, next) != PIANO_UFS_BUSY)
 +		piano_ops->quarantine(-EBUSY);
 +	*status = ret;
@@ -342,11 +462,11 @@
 -	if (!ops || !ops->select_data || !ops->prepare || !ops->validate || !ops->seal ||
 +	int ret;
 +
-+	if (!ops || !ops->get_host || !ops->select_data || !ops->prepare ||
++	if (!ops || !ops->get_lun || !ops->select_data || !ops->prepare ||
 +	    !ops->validate || !ops->seal ||
  	    !ops->authenticate || !ops->abort_restore ||
 -	    !ops->refresh || !ops->cancel || !ops->quarantine)
-+	    !ops->authorize_ufs || !ops->reprogram_ufs || !ops->refresh ||
++	    !ops->authorize_ufs || !ops->resolve_key || !ops->refresh ||
 +	    !ops->cancel || !ops->quarantine)
  		return -EINVAL;
  
@@ -359,7 +479,7 @@
  	piano_registered = *ops;
  	piano_ops = &piano_registered;
  	return 0;
-@@ -61,6 +258,7 @@
+@@ -61,13 +344,22 @@
  	if (ret)
  		piano_ops->quarantine(ret);
  
@@ -367,7 +487,22 @@
  	*pending = false;
  	swsusp_resume_device = 0;
  }
-@@ -76,12 +274,18 @@
+ 
++/* 两个内核分别核对可信端的同一笔事务，代号只用于一致性检查。 */
++static bool piano_cross_boot(const struct piano_boot_binding *binding)
++{
++	return binding->source && binding->current_boot &&
++		binding->source != binding->current_boot;
++}
++
+ /* 调用者持有system_transition_mutex。只有认证过的空卷可以继续普通启动。 */
+ static int piano_start_restore(dev_t image, bool *pending)
+ {
++	struct piano_boot_binding binding = {};
+ 	enum piano_image_state state = PIANO_IMAGE_UNKNOWN;
+ 	int ret;
+ 
+@@ -76,15 +368,25 @@
  		return -EPERM;
  	piano_attempted = true;
  
@@ -376,17 +511,25 @@
 +		return ret;
  	/* 可信服务可能在保留授权后失去响应。所有非正常返回都要撤销本次尝试。 */
  	*pending = true;
- 	ret = piano_status(piano_ops->authenticate(image, &state));
+-	ret = piano_status(piano_ops->authenticate(image, &state));
++	ret = piano_status(piano_ops->authenticate(image, &state, &binding));
  	if (ret)
  		return ret;
 +	if (!piano_host_ready(piano_host))
 +		return -EXDEV;
  	if (state == PIANO_IMAGE_EMPTY) {
++		if (binding.source || binding.current_boot)
++			return -EPROTO;
 +		piano_put_host();
  		*pending = false;
  	} else if (state != PIANO_IMAGE_PENDING) {
  		return -EPROTO;
-@@ -97,6 +301,9 @@
++	} else if (!piano_cross_boot(&binding)) {
++		return -EKEYREJECTED;
+ 	}
+ 	swsusp_resume_device = image;
+ 	return 0;
+@@ -97,6 +399,9 @@
  	if (ret)
  		piano_ops->quarantine(ret);
  	piano_paused = false;
@@ -396,7 +539,7 @@
  	dm_put(piano_data);
  	piano_data = NULL;
  }
-@@ -120,7 +327,20 @@
+@@ -120,7 +425,24 @@
  	if (!piano_data)
  		return -ENODEV;
  
@@ -407,8 +550,12 @@
 +		piano_data = NULL;
 +		return ret;
 +	}
++	piano_source_boot = 0;
 +	ret = piano_status(piano_ops->prepare(piano_data, swsusp_resume_device,
-+					    &piano_authority));
++					    &piano_authority, &piano_source_boot));
++	if (!ret && (!piano_source_boot ||
++		     (piano_current_boot && piano_source_boot != piano_current_boot)))
++		ret = -EKEYREJECTED;
 +	if (IS_ERR(piano_authority)) {
 +		piano_authority = NULL;
 +		ret = -EPROTO;
@@ -418,7 +565,7 @@
  	if (ret) {
  		int err = piano_status(piano_ops->cancel());
  
-@@ -138,6 +358,8 @@
+@@ -138,6 +460,8 @@
  
  	if (!piano_data || piano_paused)
  		return -EINVAL;
@@ -427,7 +574,7 @@
  	if (pm_wakeup_pending())
  		return -EBUSY;
  	ret = dm_piano_pause(piano_data, freeze_deadline, &piano_paused);
-@@ -164,6 +386,48 @@
+@@ -164,6 +488,52 @@
  		piano_noirq != suspend_stats.failed_resume_noirq;
  }
  
@@ -446,6 +593,7 @@
 +/* 设备电源管理层已等待本设备的供应方，UFS控制器还在等待本设备完成。 */
 +int piano_sleep_authorize(struct device *dev)
 +{
++	struct piano_boot_binding binding = {};
 +	unsigned int flags;
 +	int ret;
 +
@@ -460,10 +608,13 @@
 +
 +	flags = memalloc_noio_save();
 +	ret = piano_status(piano_ops->authorize_ufs(swsusp_resume_device, piano_data,
-+						  piano_host));
++						  piano_host, &binding));
 +	memalloc_noio_restore(flags);
 +	if (ret)
 +		piano_ops->quarantine(ret);
++	if (!piano_cross_boot(&binding) || binding.source != piano_source_boot)
++		piano_ops->quarantine(-EKEYREJECTED);
++	WRITE_ONCE(piano_current_boot, binding.current_boot);
 +	/* 其他设备可能正在异步恢复。全部完成后再核对恢复失败计数。 */
 +	if (!piano_authority_linked() || !piano_host_ready(piano_host) ||
 +	    !dm_piano_idle(piano_data) ||
@@ -476,14 +627,15 @@
  static void piano_finish_data(bool restored, int error)
  {
  	unsigned int flags;
-@@ -182,7 +446,14 @@
+@@ -182,7 +552,14 @@
  			piano_ops->quarantine(error);
  		if (piano_device_resume_failed())
  			piano_ops->quarantine(-EIO);
+-		ret = piano_status(piano_ops->refresh(piano_data));
 +		if (atomic_read_acquire(&piano_ufs_state) != PIANO_UFS_READY ||
 +		    !piano_authority_linked() || !piano_host_ready(piano_host))
 +			piano_ops->quarantine(-EKEYREJECTED);
- 		ret = piano_status(piano_ops->refresh(piano_data));
++		ret = piano_status(piano_ops->refresh(piano_data, piano_current_boot));
 +		if (!ret && (!piano_authority_linked() || !piano_host_ready(piano_host) ||
 +			     atomic_cmpxchg(&piano_ufs_state, PIANO_UFS_READY,
 +					    PIANO_UFS_IDLE) != PIANO_UFS_READY))
@@ -712,3 +864,149 @@
  static int ufshcd_config_vreg_load(struct device *dev, struct ufs_vreg *vreg,
  				   int ua)
  {
+--- a/block/blk-crypto-profile.c
++++ b/block/blk-crypto-profile.c
+@@ -32,6 +32,9 @@
+ #include <linux/wait.h>
+ #include <linux/blkdev.h>
+ #include <linux/blk-integrity.h>
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++#include <linux/piano_sleep.h>
++#endif
+ #include "blk-crypto-internal.h"
+ 
+ struct blk_crypto_keyslot {
+@@ -250,6 +253,7 @@
+ 				    struct blk_crypto_keyslot **slot_ptr)
+ {
+ 	struct blk_crypto_keyslot *slot;
++	const struct blk_crypto_key *active = key;
+ 	int slot_idx;
+ 	int err;
+ 
+@@ -263,6 +267,12 @@
+ 		return BLK_STS_OK;
+ 
+ 	down_read(&profile->lock);
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	if (IS_ERR(piano_check_key(profile, key, false))) {
++		up_read(&profile->lock);
++		return BLK_STS_IOERR;
++	}
++#endif
+ 	slot = blk_crypto_find_and_grab_keyslot(profile, key);
+ 	up_read(&profile->lock);
+ 	if (slot)
+@@ -270,6 +280,13 @@
+ 
+ 	for (;;) {
+ 		blk_crypto_hw_enter(profile);
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++		active = piano_check_key(profile, key, false);
++		if (IS_ERR(active)) {
++			blk_crypto_hw_exit(profile);
++			return BLK_STS_IOERR;
++		}
++#endif
+ 		slot = blk_crypto_find_and_grab_keyslot(profile, key);
+ 		if (slot) {
+ 			blk_crypto_hw_exit(profile);
+@@ -292,8 +309,16 @@
+ 				idle_slot_node);
+ 	slot_idx = blk_crypto_keyslot_index(slot);
+ 
+-	err = profile->ll_ops.keyslot_program(profile, key, slot_idx);
++	err = profile->ll_ops.keyslot_program(profile, active, slot_idx);
+ 	if (err) {
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++		/* 覆盖失败时不能再假定原槽仍有效。 */
++		if (piano_keys_protected(profile, key)) {
++			piano_block_keys();
++			blk_crypto_hw_exit(profile);
++			piano_reset_failed(err);
++		}
++#endif
+ 		wake_up(&profile->idle_slots_wait_queue);
+ 		blk_crypto_hw_exit(profile);
+ 		return errno_to_blk_status(err);
+@@ -408,6 +433,58 @@
+ 	return err;
+ }
+ 
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++/* 恢复时不等待被暂停的请求。整批通过授权检查后，才允许第一次写槽。 */
++int piano_reprogram_slots(struct blk_crypto_profile *profile)
++{
++	const struct blk_crypto_key *active;
++	unsigned int i;
++	int err = 0;
++
++	if (!profile || !profile->num_slots || !profile->slots || !profile->dev ||
++	    pm_runtime_status_suspended(profile->dev) ||
++	    !profile->ll_ops.keyslot_program ||
++	    profile->key_types_supported != BLK_CRYPTO_KEY_TYPE_HW_WRAPPED)
++		return -EINVAL;
++	if (!down_write_trylock(&profile->lock))
++		return -EBUSY;
++
++	for (i = 0; i < profile->num_slots; i++) {
++		struct blk_crypto_keyslot *slot = &profile->slots[i];
++
++		if (atomic_read(&slot->slot_refs)) {
++			err = -EBUSY;
++			goto out;
++		}
++		if (!slot->key)
++			continue;
++		active = piano_check_key(profile, slot->key, true);
++		if (IS_ERR(active)) {
++			err = PTR_ERR(active);
++			goto out;
++		}
++	}
++	for (i = 0; i < profile->num_slots; i++) {
++		const struct blk_crypto_key *key = profile->slots[i].key;
++
++		if (!key)
++			continue;
++		/* 持锁期间授权绑定必须稳定。再次核对，不为恢复路径分配临时内存。 */
++		active = piano_check_key(profile, key, true);
++		if (IS_ERR(active)) {
++			err = PTR_ERR(active);
++			break;
++		}
++		err = profile->ll_ops.keyslot_program(profile, active, i);
++		if (err)
++			break;
++	}
++out:
++	up_write(&profile->lock);
++	return err;
++}
++#endif
++
+ /**
+  * blk_crypto_reprogram_all_keys() - Re-program all keyslots.
+  * @profile: The crypto profile
+@@ -433,6 +510,21 @@
+ 		if (!key)
+ 			continue;
+ 
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++		if (piano_keys_protected(profile, key)) {
++			const struct blk_crypto_key *active;
++
++			active = piano_check_key(profile, key, false);
++			err = IS_ERR(active) ? PTR_ERR(active) :
++				profile->ll_ops.keyslot_program(profile, active, slot);
++			if (err) {
++				piano_block_keys();
++				up_write(&profile->lock);
++				piano_reset_failed(err);
++			}
++			continue;
++		}
++#endif
+ 		err = profile->ll_ops.keyslot_program(profile, key, slot);
+ 		WARN_ON(err);
+ 	}

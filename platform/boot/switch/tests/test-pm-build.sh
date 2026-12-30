@@ -31,11 +31,14 @@ for setting in disable enable; do
     build drivers/ufs/core/ufshcd.o drivers/ufs/core/ufshcd-crypto.o \
           kernel/power/hibernate.o kernel/power/swap.o kernel/power/snapshot.o \
           drivers/md/dm.o drivers/md/dm-default-key.o drivers/base/power/main.o \
-          drivers/base/dd.o drivers/base/platform.o drivers/scsi/hosts.o \
+          drivers/base/dd.o drivers/base/platform.o drivers/scsi/scsi.o \
+          block/blk-crypto-profile.o \
           drivers/android/vendor_hooks.o kernel/tracepoint.o
     obj=$out/kernel/power/hibernate.o
     ufs=$out/drivers/ufs/core/ufshcd.o
     power=$out/drivers/base/power/main.o
+    crypto=$out/block/blk-crypto-profile.o
+    llvm-nm "$crypto" > "$out/crypto-symbols"
     llvm-nm "$ufs" > "$out/ufs-symbols"
     llvm-nm "$power" > "$out/power-symbols"
     llvm-nm "$obj" > "$out/symbols"
@@ -51,13 +54,33 @@ for setting in disable enable; do
         grep -Eq ' t piano_ufs_reprogram$' "$out/symbols"
         grep -Eq ' T piano_sleep_authorize$' "$out/symbols"
         grep -Eq ' T piano_sleep_has_supplier$' "$out/power-symbols"
-        required=(dm_get_md dm_piano_pause dm_piano_idle dm_piano_release dm_put scsi_host_put
+        grep -Eq ' T piano_reprogram_slots$' "$out/crypto-symbols"
+        required=(dm_get_md dm_piano_pause dm_piano_idle dm_piano_release dm_put scsi_device_put
+                  piano_reprogram_slots
                   piano_sleep_has_supplier device_is_bound platform_bus_type platform_pm_restore
                   ufshcd_piano_owner ufshcd_piano_link_off android_rvh_probe_register
                   __tracepoint_android_rvh_ufs_reprogram_all_keys)
         for fn in "${required[@]}"; do
             grep -Eq " U $fn$" "$out/symbols"
         done
+        checks=(piano_check_key piano_keys_protected piano_block_keys piano_reset_failed)
+        for fn in "${checks[@]}"; do
+            grep -Eq " U $fn$" "$out/crypto-symbols"
+            grep -Eq " T $fn$" "$out/symbols"
+        done
+        # 确认取槽快慢路径、后续重置和恢复回调各自引用对应检查。
+        llvm-objdump -dr --disassemble-symbols=blk_crypto_get_keyslot "$crypto" > "$out/get-slot"
+        llvm-objdump -dr --disassemble-symbols=blk_crypto_reprogram_all_keys "$crypto" > "$out/reset"
+        llvm-objdump -dr --disassemble-symbols=piano_ufs_reprogram "$obj" > "$out/restore"
+        [[ $(grep -Ec 'R_AARCH64_CALL26[[:space:]]+piano_check_key$' "$out/get-slot") -ge 2 ]]
+        for path in get-slot reset; do
+            for fn in "${checks[@]}"; do
+                grep -Eq "R_AARCH64_(CALL|JUMP)26[[:space:]]+$fn$" "$out/$path"
+            done
+        done
+        llvm-objdump -dr --disassemble-symbols=piano_reprogram_slots "$crypto" > "$out/batch"
+        grep -Eq 'R_AARCH64_CALL26[[:space:]]+piano_check_key$' "$out/batch"
+        grep -Eq 'R_AARCH64_CALL26[[:space:]]+piano_reprogram_slots$' "$out/restore"
         hooks=(piano_sleep_ufs_begin piano_sleep_ufs_end)
         for fn in "${hooks[@]}"; do
             grep -Eq " U $fn$" "$out/ufs-symbols"
@@ -67,10 +90,10 @@ for setting in disable enable; do
         grep -Eq ' T ufshcd_piano_owner$' "$out/ufs-symbols"
         ld.lld -r "$obj" "$power" "$out/kernel/power/swap.o" "$ufs" "$out/drivers/ufs/core/ufshcd-crypto.o" \
             "$out/drivers/base/dd.o" "$out/drivers/base/platform.o" "$out/drivers/md/dm.o" \
-            "$out/drivers/scsi/hosts.o" "$out/kernel/tracepoint.o" \
+            "$out/drivers/scsi/scsi.o" "$crypto" "$out/kernel/tracepoint.o" \
             "$out/drivers/android/vendor_hooks.o" -o "$out/guard.o"
         llvm-nm --undefined-only "$out/guard.o" > "$out/unresolved"
-        for fn in "${required[@]}" "${hooks[@]}" piano_uncertain_header ufshcd_crypto_enable \
+        for fn in "${required[@]}" "${hooks[@]}" "${checks[@]}" piano_uncertain_header ufshcd_crypto_enable \
                   __traceiter_android_rvh_ufs_reprogram_all_keys; do
             if grep -Eq " U $fn$" "$out/unresolved"; then
                 echo "部分链接缺少 $fn" >&2
@@ -80,7 +103,7 @@ for setting in disable enable; do
         llvm-objdump -dr --disassemble-symbols=hibernation_available "$obj"
     else
         grep -Eq ' t resume_store$' "$out/symbols"
-        if grep -q piano_ "$out/symbols" "$out/swap-symbols" "$out/ufs-symbols" "$out/dm-symbols" "$out/power-symbols"; then
+        if grep -q piano_ "$out/symbols" "$out/swap-symbols" "$out/ufs-symbols" "$out/dm-symbols" "$out/power-symbols" "$out/crypto-symbols"; then
             exit 1
         fi
     fi
