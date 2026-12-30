@@ -13,6 +13,26 @@ bash tests/test-esp.sh /path/to/esp.img
 
 测试使用512MiB FAT镜像的内存副本。另一个测试`tests/test-request.sh`仅接受来自`/dev/shm/piano-switch.*/loop.img`的回环FAT挂载点，需要对该副本有写权限。它会临时替换副本内的加载器，再恢复原文件。镜像含设备信息，请勿上传。
 
+## 检查默认KeyMint实例的附加扩展
+
+在小米平板8 Pro的Android 17启动完成后，用SukiSU Nova导入`PianoSwitch-KeyMint-1.0.zip`一次。保留安装日志中以KeyMint开头的结果和声明状态。查看完可以移除模块，无需重启。检查只显示在安装日志里，不挂载分区，不创建开机任务，也不发起密钥操作。程序无法判断首次挂载前的可用性，见[结果解释](qtee.md#怎么确认厂商有没有给keymint附加扩展)。
+
+构建时使用Linux主机上的Clang、LLD、LLVM工具、BusyBox、make、zip和unzip。`ANDROID_NDK_ROOT`指向解压后的[NDK r27d](https://dl.google.com/android/repository/android-ndk-r27d-linux.zip)目录。主机编译器使用其中的ARM64开发文件，无需运行包内的x86工具。服务管理器使用[Android系统接口](https://android.googlesource.com/platform/frameworks/native/+/ae266dcb706d083868578cfedce381ef44488a07/libs/binder/ndk/libbinder_ndk.map.txt#96)，还需准备Google发布的[VNDK 34](https://android.googlesource.com/platform/prebuilts/vndk/v34/+/c6a2527f4e03a89896f9d44331bc6fe91f679aab/arm64/)编译输入。
+
+```bash
+set -eo pipefail
+export PIANO_BINDER_SDK=$(mktemp -d)
+v=https://android.googlesource.com/platform/prebuilts/vndk/v34/+/c6a2527f4e03a89896f9d44331bc6fe91f679aab/arm64
+mkdir "$PIANO_BINDER_SDK/android"
+curl -fsSL "$v/include/frameworks/native/libs/binder/ndk/include_platform/android/binder_manager.h?format=TEXT" |
+    base64 -d > "$PIANO_BINDER_SDK/android/binder_manager.h"
+curl -fsSL "$v/arch-arm64-armv8-a/shared/llndk-stub/libbinder_ndk.so?format=TEXT" |
+    base64 -d > "$PIANO_BINDER_SDK/libbinder_ndk.so"
+make keymint-report
+```
+
+[打包脚本](../scripts/package-keymint.sh)在发布到本地`private/`前运行[离线检查](../tests/test-keymint-report.sh)。检查包内文件、安装环境限制、ARM64系统加载器和四个Binder导入。链接用的库不打进模块。查询时限沿用Android 17 [dumpsys的10秒默认值](https://android.googlesource.com/platform/frameworks/native/+/ae266dcb706d083868578cfedce381ef44488a07/cmds/dumpsys/dumpsys.cpp#139)。
+
 ## 检查条件
 
 在ARM64 Ubuntu上用make、GCC、静态C库和zip运行`make report`，即可生成`private/PianoSwitch-Report-1.4.zip`。仅限rescue位于sda32且挂载到/mnt/rescue的piano平板。Android启动完成后在SukiSU Nova中从本地导入一次，报告写入`/mnt/rescue/Piano-Switch-Report.*`。无需执行按钮或立即重启。检查码2表示休眠条件未满足，采集完整性以报告末行“采集结束”为准。启动计时属性可能缺失，开机后可见的服务不能证明早期解锁成功。

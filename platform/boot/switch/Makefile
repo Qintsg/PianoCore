@@ -7,7 +7,7 @@ CFLAGS := -O2 -Wall -Wextra -Werror
 BIN := private
 TOOLS := resolve unlock probe-test test-fscrypt reserve-android loop-map route-check hold-share pin-query storage-report
 
-.PHONY: native check modules report visor cold
+.PHONY: native check modules report keymint-report visor cold
 native: $(addprefix $(BIN)/,$(TOOLS))
 
 $(BIN):
@@ -59,6 +59,9 @@ modules:
 
 report:
 	bash scripts/package.sh --report-only
+
+keymint-report:
+	bash scripts/package-keymint.sh
 
 cold:
 	@bash scripts/package-cold.sh "$(ESP_IMAGE)" "$(ROOT_PARTUUID)"

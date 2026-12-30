@@ -110,6 +110,18 @@ A、B槽的vendor ramdisk都为`/data`列出F2FS和MIFS。两项都在`fileencry
 
 因此，重新添加文件密钥成功、KeyMint服务重启、UFS回调执行都不足以允许首次读写。可信驱动须确认本次授权涵盖元数据和所有活动文件密钥，并证明旧封装无法到达控制器的写槽接口。内核在[暂停和恢复期间](kernel.md#隔离层与等待)检查隔离层队列。这个检查无法覆盖尚未提交给该层的请求。缺少任何一项证据时保持休眠关闭。
 
+### 怎么确认厂商有没有给KeyMint附加扩展
+
+[小米的密钥管理说明](https://trust.mi.com/docs/miui-security-white-paper-global/3/2)介绍了通用密钥管理和认证能力，未说明piano的休眠授权接口。[Android的AIDL HAL规范](https://source.android.com/docs/core/architecture/aidl/aidl-hals#attached-extension-interfaces)允许厂商把扩展直接挂到已有Binder对象上。这类扩展可以不单独注册服务。仅凭VINTF和服务名清单无法确认默认KeyMint实例有没有附加扩展。
+
+[检查包](usage.md#检查默认keymint实例的附加扩展)只查询`android.hardware.security.keymint.IKeyMintDevice/default`。程序通过[服务管理器](https://android.googlesource.com/platform/frameworks/native/+/ae266dcb706d083868578cfedce381ef44488a07/libs/binder/ndk/service_manager.cpp#88)检查声明和当前可见性，再用[`AIBinder_getExtension`](https://android.googlesource.com/platform/frameworks/native/+/ae266dcb706d083868578cfedce381ef44488a07/libs/binder/ndk/ibinder.cpp#1057)读取是否附加对象，随即释放取得的引用。程序不调用KeyMint业务方法或扩展方法。
+
+| 启动后观察到的结果 | 能确认的范围 |
+| --- | --- |
+| 存在附加扩展 | 默认实例附加了对象。需要小米或高通提供对应接口定义、适用固件和授权条件才能判断用途 |
+| 默认实例未附加扩展 | 本次查询成功且返回空对象。独立注册的服务和可信固件内部能力仍未知 |
+| 服务不可见、查询失败或超时 | 没有足够信息判断。声明可见性和当前服务可见性分别记录 |
+
 ### 跨启动重新授权与UFS钩子的边界
 
 用普通用户检查同一槽位的原厂文件。策略来自odm的/etc/selinux，驱动来自vendor ramdisk。需要SETools、uv和Python 3.11以上版本。
@@ -134,6 +146,15 @@ uv run tools/audit-ufs-hook.py lib/modules/ufs_qcom.ko
 ufshcd_hba_enable在探测、初始化和控制器复位时均可能执行。钩子只能用于已获授权后的槽位重编程，不能据此判断本次属于休眠恢复。不得在回调内等待依赖同一UFS设备的用户空间服务。
 
 恢复必须在存储请求仍被阻止时完成授权与密钥对象更新。[dm-default-key](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/md/dm-default-key.c)和[fscrypt](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/fs/crypto/inline_crypt.c)各自持有密钥对象。只更新已占用的槽位会遗漏后续分配使用的对象。控制器恢复路径还必须独立检查更新结果，失败时不得放行读写。[保护补丁](kernel.md)在生成快照前要求确认链路已关闭，恢复后要求独立核实主机状态。当前缺少厂商授权驱动和实机证据，保持自动恢复关闭。
+
+### 普通启动时哪里可能写入磁盘
+
+Android 17的参考实现中，取得长期封装与生成本次启动的临时封装分属两个步骤。它们对存储的依赖不同。
+
+1. [元数据加密](https://android.googlesource.com/platform/system/vold/+/6d20a0078c2bcaa2499dc5d032f337bfe1182d9e/MetadataCrypt.cpp#145)要先取得已有密钥。使用Keystore保护外层时，[BeginKeystoreOp](https://android.googlesource.com/platform/system/vold/+/6d20a0078c2bcaa2499dc5d032f337bfe1182d9e/KeyStorage.cpp#298)可能清理旧文件、写入已升级的封装并立即或延后提交。不能在休眠卷暂停期间把这条路径当作只读操作。
+2. [KeyUtil](https://android.googlesource.com/platform/system/vold/+/6d20a0078c2bcaa2499dc5d032f337bfe1182d9e/KeyUtil.cpp#142)选择`wrappedkey_v0`时使用Keystore。[Keystore2](https://android.googlesource.com/platform/system/security/+/cbb2ef1617a94d6cdf2dc2ccb7a545575dbb20cb/keystore2/src/security_level.rs#1104)检查描述符和调用权限，随后调用KeyMint。收到`KEY_REQUIRES_UPGRADE`时，它请求升级后重新转换。[vold的exportKey](https://android.googlesource.com/platform/system/vold/+/6d20a0078c2bcaa2499dc5d032f337bfe1182d9e/Keystore.cpp#169)使用临时封装，忽略该转换返回的`upgradedBlob`。
+
+以上路径来自AOSP，无法证明原厂QTEE内部不依赖磁盘。实际重新授权仍需要量产服务在原访问策略下独立完成认证和封装更新，保证首次挂载前和进程冻结期间都不依赖被暂停的卷。恢复内核还要验证同一份快照和有效的存储对象，再进入[逐槽恢复](kernel.md#恢复时如何检查密钥槽)。
 
 ### 跨启动授权如何核对
 

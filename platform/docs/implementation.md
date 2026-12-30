@@ -116,6 +116,12 @@ GNOME Shell 50.1的独立Wayland会话中，电源菜单能打开Cold确认框�
 
 在Android通用内核`68323fb3`的ARM64 `gki_defconfig`上，两种配置的对象编译、开启时部分链接和读写调用位置检查均通过。[关联条件测试](../boot/switch/tests/test-binding.c)在本机ARM64用户进程中运行，通过了空记录、缺失或相同启动代号、编号不符和完整匹配等检查。小米`45fb9bd6`只验证了补丁应用。没有对实机卷执行读写测试。现有[KeyMint V3接口](../boot/switch/docs/qtee.md#原厂可信应用与授权范围)未定义休眠授权，原厂可信端尚未接入。
 
+### 2026-12-30 · KeyMint附加扩展
+
+Android允许硬件服务直接附加Binder扩展，服务清单无法单独回答[默认KeyMint实例有没有附加对象](../boot/switch/docs/qtee.md#怎么确认厂商有没有给keymint附加扩展)。[PianoSwitch KeyMint 1.0](../boot/switch/docs/usage.md#检查默认keymint实例的附加扩展)在SukiSU Nova导入时查询该实例，分别显示声明状态和扩展查询结果。程序只读Binder元数据，未调用存储密钥转换。
+
+ARM64 Ubuntu使用Clang、NDK r27d和VNDK 34的系统Binder接口构建检查包。验证了ZIP文件清单、缺少安装环境时退出、ARM64加载器及四个Binder导入。未在Android中运行。即使查询成功，也需要厂商的接口定义和实机授权证据才能判断能否在恢复内核中签发本次启动的封装。
+
 ## 2026-12-28 · 存储演练
 
 Ubuntu根分区维持256GiB，缩容已暂停。192GiB方案仅在4KiB逻辑扇区的GPT副本上演练移动EFI与Ubuntu、归还64GiB给Android。文件系统练习使用单独的镜像。容量报告只反映采集时的状态，不能据此直接移动实机分区。[归档目录](../storage/)区分离线检查和会写入维护配置的安装工具。

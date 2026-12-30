@@ -24,6 +24,8 @@
 make check
 ```
 
+只检查默认KeyMint的附加扩展时，按[构建说明](docs/usage.md#检查默认keymint实例的附加扩展)准备NDK和VNDK，用`make keymint-report`单独生成`private/PianoSwitch-KeyMint-1.0.zip`。
+
 正常切换用`make cold`，参数见[冷启动切换说明](docs/cold.md)。仅需[采集休眠条件](docs/usage.md#检查条件)时运行`make report`，无需准备引导器。构建下表中的全部模块需要[Visor源码及构建依赖](docs/usage.md)。产物保存在本地的`private/`目录。
 
 ```sh
