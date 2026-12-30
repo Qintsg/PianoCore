@@ -6,8 +6,11 @@
 # 绑定内建UFS主机，要求恢复内核重新取得本次启动的授权。
 --- a/include/linux/piano_sleep.h
 +++ b/include/linux/piano_sleep.h
-@@ -13,6 +13,24 @@
+@@ -11,8 +11,53 @@
+ 
+ #include <linux/init.h>
  #include <linux/types.h>
++#include <linux/uuid.h>
  
  struct mapped_device;
 +struct device;
@@ -21,7 +24,33 @@
 +struct piano_boot_binding {
 +	u64 source;
 +	u64 current_boot;
++	/* 由可信端从已认证的记录返回。编号仅关联事务，不授予访问权。 */
++	uuid_t snapshot;
 +};
++
++/* 三处只核对可信服务返回的关联信息。认证和防重放必须在可信端完成。 */
++static inline bool piano_empty_binding(const struct piano_boot_binding *binding)
++{
++	return !binding->source && !binding->current_boot && uuid_is_null(&binding->snapshot);
++}
++
++static inline bool piano_cross_boot(const struct piano_boot_binding *binding)
++{
++	return binding->source && binding->current_boot &&
++		binding->source != binding->current_boot && !uuid_is_null(&binding->snapshot);
++}
++
++static inline bool piano_snapshot_matches(const uuid_t *expected, const uuid_t *observed)
++{
++	return !uuid_is_null(expected) && uuid_equal(expected, observed);
++}
++
++static inline bool piano_resume_matches(const struct piano_boot_binding *binding,
++					u64 source, const uuid_t *snapshot)
++{
++	return piano_cross_boot(binding) && binding->source == source &&
++		piano_snapshot_matches(snapshot, &binding->snapshot);
++}
 +
 +enum piano_host_owner {
 +	PIANO_HOST_INVALID,
@@ -31,7 +60,7 @@
  
  /* 必须由可信端明确区分空卷与待恢复镜像。未赋值时拒绝两种操作。 */
  enum piano_image_state {
-@@ -22,23 +40,55 @@
+@@ -22,31 +67,79 @@
  };
  
  struct piano_sleep_ops {
@@ -51,23 +80,24 @@
 +	 * 失败时保持authority为空，不得遗留有效票据。
 +	 */
 +	int (*prepare)(struct mapped_device *data, dev_t image, struct device **authority,
-+		       u64 *source_boot);
++		       const uuid_t *snapshot, u64 *source_boot);
  	/* 暂停后只检查已准备好的状态，不能等待用户空间或受保护设备。 */
- 	int (*validate)(struct mapped_device *data, dev_t image);
+-	int (*validate)(struct mapped_device *data, dev_t image);
++	int (*validate)(struct mapped_device *data, dev_t image, const uuid_t *snapshot);
  	/* 镜像写完后提交认证信息。 */
- 	int (*seal)(dev_t image);
+-	int (*seal)(dev_t image);
 -	/* 验证本次启动、卷和计数。仅PENDING保留一次性授权，失败时不得留有授权。 */
 -	int (*authenticate)(dev_t image, enum piano_image_state *state);
++	int (*seal)(dev_t image, const uuid_t *snapshot);
 +	/* 仅PENDING保留一次性授权并返回两次启动的绑定。失败时不得留有授权。 */
 +	int (*authenticate)(dev_t image, enum piano_image_state *state,
 +			    struct piano_boot_binding *binding);
  	/*
  	 * 冷启动失败时只撤销本次尝试的授权。未取得授权也可调用，且不得将镜像标记为空卷。
  	 * 不得等待已冻结的进程，也不得读写受保护设备。
- 	 */
- 	int (*abort_restore)(dev_t image);
--	/* 恢复内核从可信端重新取得本次授权，核验全部密钥更新后消费票据。 */
--	int (*refresh)(struct mapped_device *data);
++	 * 认证未返回有效绑定时snapshot为空，只允许撤销当前请求。
++	 */
++	int (*abort_restore)(dev_t image, const uuid_t *snapshot);
 +	/*
 +	 * 仅限厂商核心。设备冻结后，须能从厂商驱动确认链路已断电且恢复将执行重置。
 +	 * 不得等待中断、触发设备访问或分配内存。无法确认时必须拒绝快照。
@@ -85,15 +115,21 @@
 +	 * 核对本次授权下的封装对象、有效期、控制器和访问策略。覆盖恢复后新建的对象。
 +	 * 在块层锁内只查询本地记录，不得休眠。返回同一逻辑密钥在本次启动的不可变对象。
 +	 * 旧对象禁止原地修改或直接返回。绑定在本次启动中保持稳定直到对象被逐出并销毁。
-+	 */
+ 	 */
+-	int (*abort_restore)(dev_t image);
+-	/* 恢复内核从可信端重新取得本次授权，核验全部密钥更新后消费票据。 */
+-	int (*refresh)(struct mapped_device *data);
 +	int (*resolve_key)(const struct blk_crypto_profile *profile, const struct blk_crypto_key *key,
 +			   u64 boot, const struct blk_crypto_key **active);
 +	/* 恢复后独立确认控制器已就绪、设备身份和所有密钥更新，再消费授权。 */
-+	int (*refresh)(struct mapped_device *data, u64 boot);
++	int (*refresh)(struct mapped_device *data, u64 boot, const uuid_t *snapshot);
  	/*
  	 * 原内核放弃本次休眠。即使prepare报错也须能安全撤销。
  	 * 放行前须确认原存储会话可用，失败返回负errno，不能依赖受保护设备。
-@@ -48,5 +98,20 @@
+ 	 */
+-	int (*cancel)(void);
++	int (*cancel)(const uuid_t *snapshot);
+ 	/* 恢复失败时保持设备隔离，转入厂商的不可返回故障处理路径。 */
  	void (*quarantine)(int error) __noreturn;
  };
  
@@ -161,9 +197,19 @@
  
  	return error;
  }
+@@ -862,7 +875,8 @@
+ 		if (!error) {
+ 			unsigned int noio = memalloc_noio_save();
+ 
+-			error = piano_status(piano_ops->seal(swsusp_resume_device));
++			error = piano_status(piano_ops->seal(swsusp_resume_device,
++							    &piano_snapshot));
+ 			memalloc_noio_restore(noio);
+ 			if (error)
+ 				piano_ops->quarantine(error);
 --- a/kernel/power/piano_sleep.h
 +++ b/kernel/power/piano_sleep.h
-@@ -9,13 +9,26 @@
+@@ -9,13 +9,27 @@
  #ifndef _POWER_PIANO_SLEEP_H
  #define _POWER_PIANO_SLEEP_H
  
@@ -185,12 +231,13 @@
 +static struct scsi_device *piano_lun;
 +static struct blk_crypto_profile *piano_profile;
 +static u64 piano_source_boot;
++static uuid_t piano_snapshot;
 +static u64 piano_current_boot;
 +static struct device *piano_authority;
  static bool piano_attempted;
  static bool piano_paused;
  static bool piano_restored;
-@@ -27,15 +40,285 @@
+@@ -27,15 +41,285 @@
  	return ret > 0 ? -EPROTO : ret;
  }
  
@@ -479,20 +526,26 @@
  	piano_registered = *ops;
  	piano_ops = &piano_registered;
  	return 0;
-@@ -61,13 +344,22 @@
+@@ -56,18 +340,27 @@
+ 		return;
+ 
+ 	flags = memalloc_noio_save();
+-	ret = piano_status(piano_ops->abort_restore(image));
++	ret = piano_status(piano_ops->abort_restore(image, piano_snapshot_id()));
+ 	memalloc_noio_restore(flags);
  	if (ret)
  		piano_ops->quarantine(ret);
  
 +	piano_put_host();
++	piano_snapshot = uuid_null;
  	*pending = false;
  	swsusp_resume_device = 0;
  }
  
-+/* 两个内核分别核对可信端的同一笔事务，代号只用于一致性检查。 */
-+static bool piano_cross_boot(const struct piano_boot_binding *binding)
++/* 由休眠锁保护。原内核生成编号，冷启动内核只能使用来自可信端的编号。 */
++const uuid_t *piano_snapshot_id(void)
 +{
-+	return binding->source && binding->current_boot &&
-+		binding->source != binding->current_boot;
++	return uuid_is_null(&piano_snapshot) ? NULL : &piano_snapshot;
 +}
 +
  /* 调用者持有system_transition_mutex。只有认证过的空卷可以继续普通启动。 */
@@ -502,7 +555,7 @@
  	enum piano_image_state state = PIANO_IMAGE_UNKNOWN;
  	int ret;
  
-@@ -76,15 +368,25 @@
+@@ -76,12 +369,25 @@
  		return -EPERM;
  	piano_attempted = true;
  
@@ -515,44 +568,49 @@
 +	ret = piano_status(piano_ops->authenticate(image, &state, &binding));
  	if (ret)
  		return ret;
++	if (state == PIANO_IMAGE_PENDING) {
++		if (!piano_cross_boot(&binding))
++			return -EKEYREJECTED;
++		piano_snapshot = binding.snapshot;
++	}
 +	if (!piano_host_ready(piano_host))
 +		return -EXDEV;
  	if (state == PIANO_IMAGE_EMPTY) {
-+		if (binding.source || binding.current_boot)
++		if (!piano_empty_binding(&binding))
 +			return -EPROTO;
 +		piano_put_host();
  		*pending = false;
  	} else if (state != PIANO_IMAGE_PENDING) {
  		return -EPROTO;
-+	} else if (!piano_cross_boot(&binding)) {
-+		return -EKEYREJECTED;
- 	}
- 	swsusp_resume_device = image;
- 	return 0;
-@@ -97,6 +399,9 @@
+@@ -97,6 +403,10 @@
  	if (ret)
  		piano_ops->quarantine(ret);
  	piano_paused = false;
++	piano_snapshot = uuid_null;
 +	put_device(piano_authority);
 +	piano_authority = NULL;
 +	piano_put_host();
  	dm_put(piano_data);
  	piano_data = NULL;
  }
-@@ -120,7 +425,24 @@
+@@ -120,9 +430,29 @@
  	if (!piano_data)
  		return -ENODEV;
  
 -	ret = piano_status(piano_ops->prepare(piano_data, swsusp_resume_device));
 +	ret = piano_bind_host(swsusp_resume_device, piano_data);
-+	if (ret) {
+ 	if (ret) {
+-		int err = piano_status(piano_ops->cancel());
 +		dm_put(piano_data);
 +		piano_data = NULL;
 +		return ret;
 +	}
++	/* 同一次启动也可能取消后重新休眠，每次准备均分配新编号。 */
++	uuid_gen(&piano_snapshot);
 +	piano_source_boot = 0;
 +	ret = piano_status(piano_ops->prepare(piano_data, swsusp_resume_device,
-+					    &piano_authority, &piano_source_boot));
++					    &piano_authority, &piano_snapshot,
++					    &piano_source_boot));
 +	if (!ret && (!piano_source_boot ||
 +		     (piano_current_boot && piano_source_boot != piano_current_boot)))
 +		ret = -EKEYREJECTED;
@@ -562,10 +620,12 @@
 +	}
 +	if (!ret)
 +		ret = piano_check_authority(false);
- 	if (ret) {
- 		int err = piano_status(piano_ops->cancel());
++	if (ret) {
++		int err = piano_status(piano_ops->cancel(&piano_snapshot));
  
-@@ -138,6 +460,8 @@
+ 		if (err)
+ 			piano_ops->quarantine(err);
+@@ -138,6 +468,8 @@
  
  	if (!piano_data || piano_paused)
  		return -EINVAL;
@@ -574,7 +634,17 @@
  	if (pm_wakeup_pending())
  		return -EBUSY;
  	ret = dm_piano_pause(piano_data, freeze_deadline, &piano_paused);
-@@ -164,6 +488,52 @@
+@@ -146,7 +478,8 @@
+ 	if (pm_wakeup_pending())
+ 		return -EBUSY;
+ 	flags = memalloc_noio_save();
+-	ret = piano_status(piano_ops->validate(piano_data, swsusp_resume_device));
++	ret = piano_status(piano_ops->validate(piano_data, swsusp_resume_device,
++					     &piano_snapshot));
+ 	memalloc_noio_restore(flags);
+ 	if (ret)
+ 		return ret;
+@@ -164,6 +497,52 @@
  		piano_noirq != suspend_stats.failed_resume_noirq;
  }
  
@@ -612,7 +682,7 @@
 +	memalloc_noio_restore(flags);
 +	if (ret)
 +		piano_ops->quarantine(ret);
-+	if (!piano_cross_boot(&binding) || binding.source != piano_source_boot)
++	if (!piano_resume_matches(&binding, piano_source_boot, &piano_snapshot))
 +		piano_ops->quarantine(-EKEYREJECTED);
 +	WRITE_ONCE(piano_current_boot, binding.current_boot);
 +	/* 其他设备可能正在异步恢复。全部完成后再核对恢复失败计数。 */
@@ -627,7 +697,7 @@
  static void piano_finish_data(bool restored, int error)
  {
  	unsigned int flags;
-@@ -182,7 +552,14 @@
+@@ -182,9 +561,17 @@
  			piano_ops->quarantine(error);
  		if (piano_device_resume_failed())
  			piano_ops->quarantine(-EIO);
@@ -635,14 +705,18 @@
 +		if (atomic_read_acquire(&piano_ufs_state) != PIANO_UFS_READY ||
 +		    !piano_authority_linked() || !piano_host_ready(piano_host))
 +			piano_ops->quarantine(-EKEYREJECTED);
-+		ret = piano_status(piano_ops->refresh(piano_data, piano_current_boot));
++		ret = piano_status(piano_ops->refresh(piano_data, piano_current_boot,
++						    &piano_snapshot));
 +		if (!ret && (!piano_authority_linked() || !piano_host_ready(piano_host) ||
 +			     atomic_cmpxchg(&piano_ufs_state, PIANO_UFS_READY,
 +					    PIANO_UFS_IDLE) != PIANO_UFS_READY))
 +			piano_ops->quarantine(-EBUSY);
  	} else {
- 		ret = piano_status(piano_ops->cancel());
+-		ret = piano_status(piano_ops->cancel());
++		ret = piano_status(piano_ops->cancel(&piano_snapshot));
  	}
+ 	memalloc_noio_restore(flags);
+ 	if (ret)
 --- a/drivers/base/power/main.c
 +++ b/drivers/base/power/main.c
 @@ -24,6 +24,9 @@
@@ -1010,3 +1084,104 @@
  		err = profile->ll_ops.keyslot_program(profile, key, slot);
  		WARN_ON(err);
  	}
+--- a/kernel/power/power.h
++++ b/kernel/power/power.h
+@@ -7,4 +7,7 @@
+ #include <linux/cpu.h>
+ #include <linux/cpuidle.h>
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++#include <linux/piano_sleep.h>
++#endif
+ 
+ struct swsusp_info {
+@@ -16,4 +19,8 @@
+ 	unsigned long		pages;
+ 	unsigned long		size;
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	/* 仅用于和可信端的本次记录核对，原有字段偏移保持不变。 */
++	uuid_t			piano_snapshot;
++#endif
+ } __aligned(PAGE_SIZE);
+ 
+@@ -182,4 +189,5 @@
+ extern int swsusp_write(unsigned int flags);
+ #ifdef CONFIG_PIANO_SLEEP_GUARD
++const uuid_t *piano_snapshot_id(void);
+ void __noreturn piano_uncertain_header(int error);
+ #endif
+--- a/kernel/power/swap.c
++++ b/kernel/power/swap.c
+@@ -946,6 +946,13 @@
+ 	struct swsusp_info *header;
+ 	unsigned long pages;
+ 	int error;
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	const uuid_t *id = piano_snapshot_id();
++
++	BUILD_BUG_ON(sizeof(struct swsusp_info) != PAGE_SIZE);
++	if (!id)
++		return -EKEYREJECTED;
++#endif
+ 
+ 	pages = snapshot_get_image_size();
+ 	error = get_swap_writer(&handle);
+@@ -969,6 +976,9 @@
+ 		goto out_finish;
+ 	}
+ 	header = (struct swsusp_info *)data_of(snapshot);
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	header->piano_snapshot = *id;
++#endif
+ 	error = swap_write_page(&handle, header, NULL);
+ 	if (!error) {
+ 		error = (flags & SF_NOCOMPRESS_MODE) ?
+@@ -1524,6 +1534,12 @@
+ 	struct swap_map_handle handle;
+ 	struct snapshot_handle snapshot;
+ 	struct swsusp_info *header;
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	const uuid_t *id = piano_snapshot_id();
++
++	if (!id)
++		return -EKEYREJECTED;
++#endif
+ 
+ 	memset(&snapshot, 0, sizeof(struct snapshot_handle));
+ 	error = snapshot_write_next(&snapshot);
+@@ -1535,12 +1551,23 @@
+ 		goto end;
+ 	if (!error)
+ 		error = swap_read_page(&handle, header, NULL);
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	/* 先核对可信端独立返回的编号，再使用镜像页数和重置交换区标记。 */
++	if (!error && !piano_snapshot_matches(id, &header->piano_snapshot))
++		error = -EKEYREJECTED;
++#endif
+ 	if (!error) {
+ 		error = (*flags_p & SF_NOCOMPRESS_MODE) ?
+ 			load_image(&handle, &snapshot, header->pages - 1) :
+ 			load_image_lzo(&handle, &snapshot, header->pages - 1);
+ 	}
+ 	swap_reader_finish(&handle);
++#ifdef CONFIG_PIANO_SLEEP_GUARD
++	if (!error) {
++		memcpy(swsusp_header->sig, swsusp_header->orig_sig, 10);
++		error = write_hibernation_header(false);
++	}
++#endif
+ end:
+ 	if (!error)
+ 		pr_debug("Image successfully loaded\n");
+@@ -1595,8 +1622,10 @@
+ 				error = -EINVAL;
+ 				goto put;
+ 			}
+-			memcpy(swsusp_header->sig, swsusp_header->orig_sig, 10);
+-			error = write_hibernation_header(false);
++			if (!IS_ENABLED(CONFIG_PIANO_SLEEP_GUARD)) {
++				memcpy(swsusp_header->sig, swsusp_header->orig_sig, 10);
++				error = write_hibernation_header(false);
++			}
+ 		} else {
+ 			error = -EINVAL;
+ 		}

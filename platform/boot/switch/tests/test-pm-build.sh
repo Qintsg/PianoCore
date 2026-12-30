@@ -7,6 +7,7 @@
 set -euo pipefail
 umask 077
 [[ $EUID != 0 && $# == 2 && -d $1 && -f $2 ]]
+here=$(cd "$(dirname "$0")" && pwd -P)
 src=$(realpath -e "$1")
 config=$(realpath -e "$2")
 [[ -f $src/kernel/power/piano_sleep.h && -f $src/include/linux/piano_sleep.h ]]
@@ -32,7 +33,7 @@ for setting in disable enable; do
           kernel/power/hibernate.o kernel/power/swap.o kernel/power/snapshot.o \
           drivers/md/dm.o drivers/md/dm-default-key.o drivers/base/power/main.o \
           drivers/base/dd.o drivers/base/platform.o drivers/scsi/scsi.o \
-          block/blk-crypto-profile.o \
+          block/blk-crypto-profile.o lib/uuid.o \
           drivers/android/vendor_hooks.o kernel/tracepoint.o
     obj=$out/kernel/power/hibernate.o
     ufs=$out/drivers/ufs/core/ufshcd.o
@@ -45,9 +46,26 @@ for setting in disable enable; do
     llvm-nm "$out/kernel/power/swap.o" > "$out/swap-symbols"
     llvm-nm "$out/drivers/md/dm.o" > "$out/dm-symbols"
     if [[ $setting == enable ]]; then
+        # 用本次构建的内核头文件及uuid_null，在ARM64用户进程中验证编号判定。
+        if [[ $(uname -m) == aarch64 ]]; then
+            clang -O2 -std=gnu11 -D__KERNEL__ -nostdinc -isystem "$(clang -print-resource-dir)/include" \
+                -I"$src/arch/arm64/include" -I"$out/arch/arm64/include/generated" \
+                -I"$src/include" -I"$out/include" -I"$src/arch/arm64/include/uapi" \
+                -I"$out/arch/arm64/include/generated/uapi" -I"$src/include/uapi" \
+                -I"$out/include/generated/uapi" -include linux/kconfig.h -include linux/compiler_types.h \
+                "$here/test-binding.c" "$out/lib/uuid.o" -Wl,--gc-sections -o "$out/test-binding"
+            "$out/test-binding"
+            echo '休眠编号关联条件检查通过'
+        fi
         grep -wq piano_sleep_register "$out/symbols"
         grep -Eq ' T piano_uncertain_header$' "$out/symbols"
         grep -Eq ' U piano_uncertain_header$' "$out/swap-symbols"
+        grep -Eq ' T piano_snapshot_id$' "$out/symbols"
+        grep -Eq ' U piano_snapshot_id$' "$out/swap-symbols"
+        for fn in swsusp_write swsusp_read; do
+            llvm-objdump -dr --disassemble-symbols="$fn" "$out/kernel/power/swap.o" > "$out/$fn"
+            grep -Eq 'R_AARCH64_CALL26[[:space:]]+piano_snapshot_id$' "$out/$fn"
+        done
         grep -Eq ' U blkdev_issue_flush$' "$out/swap-symbols"
         grep -Eq ' t piano_resume_store$' "$out/symbols"
         if grep -Eq ' t resume_store$' "$out/symbols"; then exit 1; fi
@@ -56,7 +74,7 @@ for setting in disable enable; do
         grep -Eq ' T piano_sleep_has_supplier$' "$out/power-symbols"
         grep -Eq ' T piano_reprogram_slots$' "$out/crypto-symbols"
         required=(dm_get_md dm_piano_pause dm_piano_idle dm_piano_release dm_put scsi_device_put
-                  piano_reprogram_slots
+                  piano_reprogram_slots uuid_gen uuid_null
                   piano_sleep_has_supplier device_is_bound platform_bus_type platform_pm_restore
                   ufshcd_piano_owner ufshcd_piano_link_off android_rvh_probe_register
                   __tracepoint_android_rvh_ufs_reprogram_all_keys)
@@ -88,12 +106,12 @@ for setting in disable enable; do
         done
         grep -q 'android_rvh_ufs_reprogram_all_keys' "$out/ufs-symbols"
         grep -Eq ' T ufshcd_piano_owner$' "$out/ufs-symbols"
-        ld.lld -r "$obj" "$power" "$out/kernel/power/swap.o" "$ufs" "$out/drivers/ufs/core/ufshcd-crypto.o" \
+        ld.lld -r "$obj" "$power" "$out/lib/uuid.o" "$out/kernel/power/swap.o" "$ufs" "$out/drivers/ufs/core/ufshcd-crypto.o" \
             "$out/drivers/base/dd.o" "$out/drivers/base/platform.o" "$out/drivers/md/dm.o" \
             "$out/drivers/scsi/scsi.o" "$crypto" "$out/kernel/tracepoint.o" \
             "$out/drivers/android/vendor_hooks.o" -o "$out/guard.o"
         llvm-nm --undefined-only "$out/guard.o" > "$out/unresolved"
-        for fn in "${required[@]}" "${hooks[@]}" "${checks[@]}" piano_uncertain_header ufshcd_crypto_enable \
+        for fn in "${required[@]}" "${hooks[@]}" "${checks[@]}" piano_snapshot_id piano_uncertain_header ufshcd_crypto_enable \
                   __traceiter_android_rvh_ufs_reprogram_all_keys; do
             if grep -Eq " U $fn$" "$out/unresolved"; then
                 echo "部分链接缺少 $fn" >&2

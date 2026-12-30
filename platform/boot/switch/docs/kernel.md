@@ -41,6 +41,14 @@
 
 这些条件仍需在实际映射和控制器上验证。设备报告的持久化结果、硬件掉电行为和可信端镜像认证各自需要独立证据。
 
+## 如何区分同一次开机的多份快照
+
+同一次启动可能取消休眠后重试。两次准备使用相同的源启动代号，内核还要核对[可信端登记的快照编号](qtee.md#跨启动授权如何核对)。编号是公开的UUID，不含密钥或授权凭据。可信端必须认证完整镜像、阻止镜像在读取期间被替换，并拒绝重放。
+
+- 写入时，内核把编号附加到[`swsusp_info`](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/power.h#10)的原有字段之后，编译时要求结构仍占一页。原版[初始化函数](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/snapshot.c#2189)会清零整页，缺少编号的旧镜像无法通过检查。
+- 冷启动内核在读取卷头前向可信端取得绑定。`swsusp_check`检查交换区标记，`swsusp_read`读入镜像首页，在使用页数和进入压缩或普通读取分支前核对编号。编号不符或读入失败时保留休眠标记。完整读入成功后才重置交换区签名。签名写回失败时禁止进入恢复内核。
+- 恢复内核用快照内存中的编号独立核对可信端返回的绑定。失败时保持隔离。冷启动内核的普通变量不能作为跨启动证明，尤其不能依赖[`__nosavedata`在ARM64地址随机化下保留的值](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/arch/arm64/kernel/hibernate.c#37)。
+
 ## 为什么要区分两套UFS核心
 
 [6.6内核的UFS恢复](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/ufs/core/ufshcd.c)包含主机和设备逻辑单元两条路径。A、B槽的[模块检查](../tools/audit-ufs-hook.py)确认原厂`ufs_qcom`有自己的主机模板和UFS核心。普通Hibern8唤醒成功可以跳过主机重置，链路关闭的分支才进入`ufshcd_reset_and_restore`。只在通用内核的`ufshcd_hba_enable`前后增加检查，无法约束原厂模块里的同名函数。
@@ -76,4 +84,4 @@
 
 ## 复现离线检查
 
-按[小米内核构建记录](../../../kernel/android/README.md)或[通用内核构建记录](../../../kernel/android/gki.md)准备源码，依次应用两个补丁。从`platform/boot/switch`运行`bash tests/test-pm-build.sh "$KERNEL_SRC" "$PIANO_CONFIG"`。用实际启动配置分别开启和关闭保护，编译休眠、交换区、设备电源管理、Device Mapper、SCSI、块加密、UFS和Android钩子，部分链接并检查符号和ARM64调用位置。编译与模块布局检查无法验证可信服务、控制器时序或设备实际恢复。
+按[小米内核构建记录](../../../kernel/android/README.md)或[通用内核构建记录](../../../kernel/android/gki.md)准备源码，依次应用两个补丁。从`platform/boot/switch`运行`bash tests/test-pm-build.sh "$KERNEL_SRC" "$PIANO_CONFIG"`。用实际启动配置分别开启和关闭保护，编译休眠、交换区、设备电源管理、Device Mapper、SCSI、块加密、UFS和Android钩子，部分链接并检查符号和ARM64调用位置。在ARM64主机上，脚本还会用同一份内核头文件和`lib/uuid.o`运行[test-binding.c](../tests/test-binding.c)，检查空记录、启动身份、缺失编号和不同快照。编译与模块布局检查无法验证可信服务、控制器时序或设备实际恢复。

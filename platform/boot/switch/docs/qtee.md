@@ -139,9 +139,9 @@ ufshcd_hba_enable在探测、初始化和控制器复位时均可能执行。钩
 
 [实验内核](kernel.md#恢复时如何检查密钥槽)要求厂商可信服务在两次启动之间保存同一笔经过认证、只能使用一次的恢复记录。以下是驱动必须满足的条件。尚未找到本机原厂服务提供这些操作的公开调用规范。
 
-- 制作快照时，`prepare`提供可信端确认的非零源启动代号。系统已经恢复过一次时，这个代号必须与上次恢复核准的当前启动一致。
-- 冷启动时，`authenticate`在`swsusp_check`读写卷头前核实镜像和卷。待恢复镜像必须有两个非零且不同的启动代号。空卷必须没有绑定。
-- 恢复内核在`authorize_ufs`里向可信端重新确认同一笔记录。源启动代号须与快照一致。可信端负责验证当前启动身份、用户访问策略、镜像完整性和防重放。两个内核的普通内存不能互相传递认证结果，代号本身不授予访问权。
+- 内核每次准备休眠都用`uuid_gen`生成新的快照编号，取消后重试也会更换。`prepare`把编号交给可信端并取回非零源启动代号。`validate`、`seal`和`cancel`都指定该编号，可信端须把它与启动身份、卷、完整镜像和单次使用条件绑定。系统已经恢复过一次时，这个代号必须与上次恢复核准的当前启动一致。
+- 冷启动时，`authenticate`在`swsusp_check`读写卷头前核实镜像和卷。待恢复镜像必须有两个非零且不同的启动代号和非空快照编号。可信端须从已认证的记录中返回编号。冷启动内核随后与[镜像头](kernel.md#如何区分同一次开机的多份快照)核对。空卷不得附带任何绑定。
+- 恢复内核在`authorize_ufs`里向可信端重新确认同一笔记录。源启动代号和快照编号都须与休眠内核保存的值一致。`refresh`应在核实硬件后按本次启动和快照编号消费记录。可信端负责验证当前启动身份、用户访问策略、镜像完整性和防重放。两个内核的普通内存不能互相传递认证结果，代号本身不授予访问权。
 - 厂商驱动须为存活的密钥对象取得本次启动有效的封装，维护对象生命周期和撤销状态，并登记后续新建对象。`resolve_key`在块层锁内只查询本地记录，需核对对象、启动代号、控制器和访问策略。不能只按内存地址放行，也不能等待QTEE、用户进程或磁盘。授权记录在写槽和使用期间必须保持有效。消费恢复票据后仍要保留本次启动的有效记录。
 
 块层用原对象查找缓存和逐出槽位。写槽时只使用`resolve_key`返回的不可变对象，检查封装类型、加密模式、数据单元和编号长度。恢复驻留槽时直接返回原对象会被拒绝。恢复后才首次使用的旧对象也须由可信驱动映射到当前封装。只有本次启动新建并登记的对象才能直接用于后续请求。每个绑定必须保持稳定，直到相关请求结束、槽位逐出、上层释放对象。驱动须通过`blk_crypto_init_key`创建有效对象，禁止按地址复用已撤销的绑定。
@@ -215,7 +215,7 @@ ufshcd_hba_enable在探测、初始化和控制器复位时均可能执行。钩
 
 按Android 15的6.6通用内核源码，需要在三个位置处理失败。
 
-1. 发起恢复前完成认证。[software_resume](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/hibernate.c)在PM_RESTORE_PREPARE之前调用[swsusp_check](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/swap.c)，发现休眠签名后会写回交换区头。写入sysfs成功也不能证明恢复成功。未经授权不得提交恢复请求，不能依靠通知回调保护原始卷头。
+1. 发起恢复前完成认证。[software_resume](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/hibernate.c)在PM_RESTORE_PREPARE之前调用[swsusp_check](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/swap.c)，原版发现休眠签名后会写回交换区头。启用实验保护后推迟到`swsusp_read`成功读完镜像再写回。写入sysfs成功也不能证明恢复成功。未经授权不得提交恢复请求，不能依靠通知回调保护原始卷头。
 2. 诊断构建须从启动开始禁用休眠。通用内核的nohibernate参数使hibernation_available返回假，同时限制自动恢复、sysfs和[/dev/snapshot](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/kernel/power/user.c)。原版内核的`noresume`只限制自动恢复。[实验补丁](kernel.md)检测到此参数时也拒绝专用入口的请求。两者都不保护普通挂载，不能在有待恢复镜像时直接冷启动。未改动本机参数。
 3. 完成镜像切换后，[设备电源管理层](https://android.googlesource.com/kernel/common/+/68323fb3917dc7f98c929075e8833fb9c2e605b5/drivers/base/power/main.c)会记录设备恢复错误并继续处理其他设备。必须在已休眠的内核里预先实现对受保护请求的拦截，在首次放行前核对授权、密钥对象和硬件槽。失败时保持拦截，禁止普通挂载和日志回放。不能冻结整台UFS控制器后等待同一控制器提供授权数据。尚无本机可验证的授权提供方，未部署内核改动。
 
@@ -248,6 +248,8 @@ SukiSU模块执行时报告实际挂载类型、QTEE模块、设备节点和KeyM
 小米公开的[qseecom_proxy.c](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/45fb9bd6ae5ba2942fc1d53e4b6b46ef76992f71/drivers/misc/qseecom_proxy.c)把请求交给注册的驱动。A槽的`smcinvoke_dlkm`导入`qseecom_proxy`提供的`provide_qseecom_kernel_fun_ops`。[Linux QTEE文档](https://docs.kernel.org/tee/qtee.html)说明如何传递对象和调用请求。高通公开的[SM8750目录](https://github.com/qualcomm/qtee-tas/tree/b7f3c1b25149be32791cb7838f7dc0b836a1a7c8/ta/sm8750)列出两个预编译文件，[仓库说明](https://github.com/qualcomm/qtee-tas/blob/b7f3c1b25149be32791cb7838f7dc0b836a1a7c8/README.md)标明使用测试签名。这些资料没有给出本机量产固件认可的休眠服务标识、接口版本或调用规范。该结论仅限这些公开资料和下述离线检查。
 
 [KeyMint V3接口](https://android.googlesource.com/platform/hardware/interfaces/+/0162af698935100a590b7359581ac8b1b80693e5/security/keymint/aidl/aidl_api/android.hardware.security.keymint/3/android/hardware/security/keymint/IKeyMintDevice.aidl)提供`earlyBootEnded`和`convertStorageKeyToEphemeral`。前者标记早期启动期结束，后者需要有效的长期封装。[Resume-on-Reboot](https://source.android.com/docs/core/ota/resume-on-reboot)处理更新重启后的用户凭据恢复。这些接口都没有定义如何让从镜像返回的内核证明身份并消费一次休眠授权。
+
+[KeyMint的启动信任信息交换](https://android.googlesource.com/platform/hardware/interfaces/+/0162af698935100a590b7359581ac8b1b80693e5/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl#913)也有限制。StrongBox可以选择实现`getRootOfTrustChallenge`和`sendRootOfTrust`，TEE对这两个方法必须返回`UNIMPLEMENTED`。支持这组操作时，调用方从StrongBox取得挑战值，用它调用TEE的`getRootOfTrust`取得启动信任数据，再调用StrongBox的`sendRootOfTrust`提交数据。接口未定义休眠卷、快照编号、恢复内核身份或存储授权的消费操作。[临时封装转换](https://android.googlesource.com/platform/hardware/interfaces/+/0162af698935100a590b7359581ac8b1b80693e5/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl#869)还要求有效的长期封装。当前缺少在挂载前可用、并能在用户进程冻结期间确认同一笔记录的原厂接口。
 
 [Android 17的元数据加密代码](https://android.googlesource.com/platform/system/vold/+/6d20a0078c2bcaa2499dc5d032f337bfe1182d9e/MetadataCrypt.cpp#184)复用`wrappedkey_v0`这个dm选项。需分别核对fstab和实际的加密层，不能只看设备映射参数推断封装版本。
 
