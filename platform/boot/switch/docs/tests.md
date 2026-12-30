@@ -6,6 +6,25 @@
 
 按[正常切换说明](cold.md)准备和打包，运行`bash tests/test-cold.sh "$ESP_IMAGE"`。使用设备自己的ESP副本，确认BusyBox和Ubuntu两端都能识别并撤销精确的临时配置，且拒绝另一项启动请求、未知主题、未知暂存文件及引导文件缺失。脚本退出前用只读方式检查FAT。Ubuntu桌面入口的“只检查切换条件”独立于这项测试。
 
+### 两个ARM64会话交替休眠
+
+在ARM64 Ubuntu上，用与当前系统模块匹配的、普通用户可读的ARM64内核Image。实测版本是`7.4.0-rc2-piano113`。可从本机配置的软件源下载同版内核包，在临时目录用`dpkg-deb -x`解包。脚本用`modinfo`从当前系统找出libmd5、dm-mod和dm-crypt三个模块。
+
+除下节的编译依赖，还需要QEMU的`qemu-system-aarch64`、静态BusyBox、dracut-core、cpio、kmod、uuid-runtime、dmsetup、SQLite、jq、e2fsprogs和可用的tmpfs。以普通用户执行，参数只接受内核文件。测试在`/dev/shm`创建私有临时目录，退出时清理。
+
+```sh
+bash tests/test-arm64-sleep.sh "$KERNEL_IMAGE"
+```
+
+[测试脚本](../tests/test-arm64-sleep.sh)给每次启动分配512MiB内存和一个虚拟CPU。768MiB的ext4磁盘镜像容纳两份256MiB文件和文件系统开销。文件大小由[loop-map的实验模式](../android/native/reserve-android.c)限定。虚拟磁盘和LUKS2都使用4KiB扇区，与开发机的UFS逻辑扇区大小一致。
+
+1. 准备阶段把两份独立的LUKS2卷复制到ext4，设置不可变属性后各自通过FIEMAP取得范围。卸载后，主机检查范围是否完整、越界或重叠，再分别生成dm-linear表。
+2. [虚拟机里的init](../tests/arm64-sleep-init.sh)在后续四次启动中只接入这块ext4磁盘，挂载前按各自的范围重建映射。它用项目的`unlock`打开卷，用`resolve`区分普通交换区和休眠镜像。
+3. Ubuntu会话确认原设备被占用后，通过独立的设备映射挂载ext4。普通区域按原位置映射，两份休眠文件所在的范围使用`error`目标。测试要求读取每个文件的首块都返回I/O错误，普通文件则能通过同一个文件描述符在休眠前后连续写入。恢复后卸载并只读重挂，检查两次写入的内容。另一套会话不挂载ext4。
+4. 两个会话依次在SQLite内存库中开启事务，插入各自的随机值，在提交前写出休眠镜像并退出QEMU。随后分别以新进程启动同版内核，重新解锁。恢复后不能重新执行建表和插入步骤。原连接提交事务，查询结果必须分别匹配休眠前的值。关闭交换区后还要验证休眠签名已清除，最后只读检查ext4。
+
+`ubuntu`和`hyperos`是卷标签。两个会话均运行Linux。测试信任主机生成的临时initramfs，其中包含本次卷口令与范围表。不要把它复制到实机。实验中的不可变属性不能防止特权进程改动文件。实机还需解决范围固定、镜像认证和防重放、[Android原厂授权](qtee.md)以及休眠期间其他系统对数据卷的访问隔离。
+
 ### 加密卷测试
 
 需要ARM64 Ubuntu、GCC、G++、libblkid-dev、uuid-dev、libcryptsetup-dev、cryptsetup-bin、udev和util-linux。在ext4的/var/tmp中需要超过40GiB可用空间，/run应为tmpfs。检查脚本后在项目目录运行。
